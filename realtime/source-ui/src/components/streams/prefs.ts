@@ -4,9 +4,13 @@
 
 const PREFIX = 'wordplus-stream:';
 
-export function readPref<T>( key : string, fallback : T, valid : ( value : unknown ) => value is T ) : T {
+// `visit`: kept for this visit alone, in sessionStorage, which the tab's reloads keep and its closing ends. The chat
+// hidden is one: hidden for good, a viewer who tapped its button once would find no chat on any later visit.
+const store = ( visit : boolean ) : Storage => visit ? window.sessionStorage : window.localStorage;
+
+export function readPref<T>( key : string, fallback : T, valid : ( value : unknown ) => value is T, visit = false ) : T {
     try {
-        const raw = window.localStorage.getItem( PREFIX + key );
+        const raw = store( visit ).getItem( PREFIX + key );
         if( raw === null ) return fallback;
         const value : unknown = JSON.parse( raw );
         return valid( value ) ? value : fallback;
@@ -15,11 +19,20 @@ export function readPref<T>( key : string, fallback : T, valid : ( value : unkno
     }
 }
 
-export function writePref( key : string, value : unknown ){
+export function writePref( key : string, value : unknown, visit = false ){
     try {
-        window.localStorage.setItem( PREFIX + key, JSON.stringify( value ) );
+        store( visit ).setItem( PREFIX + key, JSON.stringify( value ) );
     } catch ( e ) {
         // Not kept: it holds for this page only.
+    }
+}
+
+// What a version before kept for good and this one keeps for the visit: taken away, so it no longer hides anything.
+export function dropPref( key : string ){
+    try {
+        window.localStorage.removeItem( PREFIX + key );
+    } catch ( e ) {
+        // Nothing was kept.
     }
 }
 

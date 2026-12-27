@@ -1,5 +1,5 @@
 /**
- * The classic calls script's way to Easy Stream's engine: realtime-streams.min.js (window.wordplusRealtimeStreams),
+ * The classic calls script's way to Easy Stream's engine: realtime-streams.min.js (window.wordplusRealtimeStreamEngine),
  * loaded from `script` on a page's first stream, as the rooms script is loaded for a first group call. build-worker.mjs
  * puts this file in streams-engine.ts's place in realtime-calls.min.js, which can't split a module off.
  */
@@ -7,7 +7,13 @@ import type { StreamsEngine } from './streams-engine.js';
 
 let loading: Promise<StreamsEngine> | null = null;
 
-const ready = (): StreamsEngine | undefined => (globalThis as any).wordplusRealtimeStreams;
+// The engine under its own name, or an older copy's on the page under the name the screens have now
+// (window.wordplusRealtimeStreams, script-streams.ts), told apart from them by its EasyStreamClient.
+const ready = (): StreamsEngine | undefined => {
+    const scope = globalThis as any;
+    if (scope.wordplusRealtimeStreamEngine?.EasyStreamClient) return scope.wordplusRealtimeStreamEngine;
+    return scope.wordplusRealtimeStreams?.EasyStreamClient ? scope.wordplusRealtimeStreams : undefined;
+};
 
 export function streamsEngine(script?: string): Promise<StreamsEngine> {
     const engine = ready();

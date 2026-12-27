@@ -36,9 +36,14 @@ const LANGUAGES: Record<string, Table> = { de, es, fr, it, nl, pl, hr, he };
 // realtime-ui.min.js, carries none of their words.
 const DOMAINS: Record<string, Record<string, Table>> = {};
 
-/** Adds a text domain's languages, each language's table keyed as LANGUAGES' are. */
+/**
+ * Adds a text domain's languages, each language's table keyed as LANGUAGES' are, beside what the domain has: the forms'
+ * words come in `bp-better-messages`, the shared files' own domain, from a file of their own (inc/form-languages.ts).
+ */
 export function addLanguages( domain: string, tables: Record<string, Table> ): void {
-    DOMAINS[ domain ] = { ...DOMAINS[ domain ], ...tables };
+    const known = DOMAINS[ domain ] ?? {};
+    for ( const [ language, table ] of Object.entries( tables ) ) known[ language ] = { ...known[ language ], ...table };
+    DOMAINS[ domain ] = known;
 }
 
 /** Which of a language's forms a number takes, as its WordPress translations' Plural-Forms say. */

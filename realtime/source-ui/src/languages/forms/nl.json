@@ -1,0 +1,82 @@
+{
+  "Form error\u0004A file did not go up, add it again": "Een bestand is niet geüpload, voeg het opnieuw toe",
+  "Form error\u0004Add at most %d file": [
+    "Voeg hoogstens %d bestand toe",
+    "Voeg hoogstens %d bestanden toe"
+  ],
+  "Form error\u0004Check the address of the website": "Controleer het adres van de website",
+  "Form error\u0004Check the address, it does not look like an email": "Controleer het adres, het lijkt niet op een e-mailadres",
+  "Form error\u0004Check the number, with its country code if it is not local": "Controleer het nummer, met landcode als het niet lokaal is",
+  "Form error\u0004Check the postcode": "Controleer de postcode",
+  "Form error\u0004Choose a day": "Kies een dag",
+  "Form error\u0004Choose a number on the scale": "Kies een getal op de schaal",
+  "Form error\u0004Choose a rating": "Kies een beoordeling",
+  "Form error\u0004Choose a time": "Kies een tijd",
+  "Form error\u0004Choose at least %d answer": [
+    "Kies minstens %d antwoord",
+    "Kies minstens %d antwoorden"
+  ],
+  "Form error\u0004Choose at most %d answer": [
+    "Kies hoogstens %d antwoord",
+    "Kies hoogstens %d antwoorden"
+  ],
+  "Form error\u0004Choose one of the answers": "Kies een van de antwoorden",
+  "Form error\u0004Use letters only": "Gebruik alleen letters",
+  "Form error\u0004Use numbers only": "Gebruik alleen cijfers",
+  "Form error\u0004Write a number": "Vul een getal in",
+  "Form error\u0004Write at least %d character": [
+    "Vul minstens %d teken in",
+    "Vul minstens %d tekens in"
+  ],
+  "Form error\u0004Write at most %d character": [
+    "Vul hoogstens %d teken in",
+    "Vul hoogstens %d tekens in"
+  ],
+  "Form error: a box to agree to, not ticked\u0004Agree to send": "Ga akkoord om te versturen",
+  "Form error: a choice, none picked\u0004Choose an answer": "Kies een antwoord",
+  "Form error: a field left empty\u0004Fill this in": "Vul dit in",
+  "Form error: a field of files, none added\u0004Add a file": "Voeg een bestand toe",
+  "Form error: a number over the highest\u0004The highest is %s": "Het hoogste is %s",
+  "Form error: a number under the lowest\u0004The lowest is %s": "Het laagste is %s",
+  "Form error: an answer not in the shape asked\u0004Check how this is written": "Controleer hoe dit geschreven is",
+  "Form error: any other\u0004Check this answer": "Controleer dit antwoord",
+  "Form errors: a box to agree to, in the summary\u0004Agreement": "Toestemming",
+  "Form errors: their summary\u0004%d answer needs a look before sending": [
+    "%d antwoord moet nagekeken worden voor het versturen",
+    "%d antwoorden moeten nagekeken worden voor het versturen"
+  ],
+  "Form field of a country\u0004Choose a country": "Kies een land",
+  "Form field of a name\u0004First name": "Voornaam",
+  "Form field of a name\u0004Last name": "Achternaam",
+  "Form field of a rating\u0004%1$d star of %2$d": [
+    "%1$d ster van %2$d",
+    "%1$d sterren van %2$d"
+  ],
+  "Form field of an address\u0004City": "Plaats",
+  "Form field of an address\u0004Country": "Land",
+  "Form field of an address\u0004County": "Graafschap",
+  "Form field of an address\u0004Postal code": "Postcode",
+  "Form field of an address\u0004Postcode": "Postcode",
+  "Form field of an address\u0004Province": "Provincie",
+  "Form field of an address\u0004Region": "Regio",
+  "Form field of an address\u0004State": "Staat",
+  "Form field of an address\u0004Street and number": "Straat en huisnummer",
+  "Form field of an address\u0004ZIP code": "Postcode",
+  "Form field of many answers\u0004Search the answers": "Zoek in de antwoorden",
+  "Form field of many answers: how many are ticked\u0004%d chosen": [
+    "%d gekozen",
+    "%d gekozen"
+  ],
+  "Form field of many answers: the search found none\u0004No answers match": "Geen antwoorden gevonden",
+  "Form field: the answer Other of a choice, with a line to type\u0004Other": "Anders",
+  "Form field: the first line of a dropdown\u0004Choose one": "Maak een keuze",
+  "Form field: the line of the answer Other\u0004Other, in your words": "Anders, in je eigen woorden",
+  "Form field: the line of the answer Other, before anything is typed\u0004Your answer": "Je antwoord",
+  "Form steps\u0004Last step": "Laatste stap",
+  "Form steps\u0004Step %1$d of %2$d": "Stap %1$d van %2$d",
+  "Form steps: the name of the next page\u0004Next: %s": "Hierna: %s",
+  "Form: after sending\u0004Thank you, we have your answers": "Bedankt, we hebben je antwoorden ontvangen",
+  "Form: the button that sends it\u0004Send": "Versturen",
+  "Form: the button to the next page\u0004Next": "Volgende",
+  "Form: the button to the page before\u0004Back": "Terug"
+}

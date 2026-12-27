@@ -1,5 +1,6 @@
 import { browserLabel, platformLabel } from "./platform.js";
 import { randomId } from "./types.js";
+import { selectedPair } from "./pair.js";
 import type { CallId, CallTransport } from "./transport.js";
 
 // A livekit-client Room, as far as this reads it: its two peer connections'
@@ -20,8 +21,8 @@ export interface ReportableRoom {
  * SFU-mode record without a joined session, and this sends it.
  *
  * The leg described is the one this side actually has: client to SFU. Both of
- * LiveKit's peer connections are read and the first selected pair wins, since
- * they run over the same transport.
+ * LiveKit's peer connections are read and the publisher's pair in use wins,
+ * since they run over the same transport.
  */
 
 const REPORT_INTERVAL = 15_000;
@@ -41,25 +42,19 @@ function pairFrom( report: RTCStatsReport | undefined ): Pair | null {
         if( entry && entry.id ) byId.set( entry.id, entry );
     } );
 
-    let pair: Pair | null = null;
+    // The pair in use, not any pair once nominated (pair.ts).
+    const entry = selectedPair( report );
 
-    report.forEach( ( entry: any ) => {
-        if( pair ) return;
-        if( entry.type !== 'candidate-pair' ) return;
-        if( entry.state !== 'succeeded' ) return;
-        if( ! entry.selected && ! entry.nominated ) return;
+    if( ! entry ) return null;
 
-        const local = byId.get( entry.localCandidateId );
-        const remote = byId.get( entry.remoteCandidateId );
+    const local = byId.get( entry.localCandidateId );
+    const remote = byId.get( entry.remoteCandidateId );
 
-        pair = {
-            local: local ? String( local.candidateType ?? '' ) : '',
-            remote: remote ? String( remote.candidateType ?? '' ) : '',
-            protocol: local ? String( local.relayProtocol ?? local.protocol ?? '' ) : ''
-        };
-    } );
-
-    return pair;
+    return {
+        local: local ? String( local.candidateType ?? '' ) : '',
+        remote: remote ? String( remote.candidateType ?? '' ) : '',
+        protocol: local ? String( local.relayProtocol ?? local.protocol ?? '' ) : ''
+    };
 }
 
 export class SfuReporter {

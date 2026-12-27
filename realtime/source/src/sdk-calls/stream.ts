@@ -8,6 +8,8 @@
  * place in the room `u:<id>.<8 hex>`) stay inside.
  */
 import { Listeners, type Listener } from '../channel.js';
+import { RealtimeError, type RealtimeErrorEvent } from '../errors.js';
+import type { DeviceLists, DeviceOptions } from './devices.js';
 import type { ChatMessage, Hand, Layout, Reaction, Role, StreamState as StreamInfo, You } from '../streams/protocol.js';
 import type { LayerQuality, PictureLayer, PlaybackStats } from '../streams/playback-types.js';
 import { choosableLayers } from '../streams/playback.js';
@@ -17,6 +19,20 @@ export type { LayerQuality, PictureLayer, PlaybackStats };
 export type StreamState = 'idle' | 'live' | 'ended';
 
 export type StreamEvent = 'state' | 'viewers' | 'tiles' | 'message' | 'hands' | 'invited' | 'stage' | 'waiting' | 'error' | 'change';
+
+/** What a stream's events give their listeners. */
+export interface StreamEvents {
+    state: [state: StreamState];
+    viewers: [viewers: number];
+    tiles: [tiles: StreamTile[]];
+    message: [message: ChatMessage];
+    hands: [hands: StreamHand[]];
+    invited: [];
+    stage: [onStage: boolean];
+    waiting: [wait: { until: number | null }];
+    error: [error: RealtimeErrorEvent];
+    change: [snapshot: StreamSnapshot];
+}
 
 /** A hand raised to come on stage, as its hosts see it: the user by the app's id, their name, and since when (ms). */
 export interface StreamHand {
@@ -81,7 +97,7 @@ export interface StreamSnapshot {
 
 type Answer = Promise<{ ok: boolean; error?: string }>;
 
-/** The engine as this file uses it (../streams/client.ts, EasyStreamClient). @internal */
+/** The engine as this file uses it (../streams/client.ts, EasyStreamClient). */
 export interface StreamEngine {
     getState(): StreamSnapshot;
     subscribe(listener: () => void): () => void;
@@ -100,6 +116,8 @@ export interface StreamEngine {
     setSlow(seconds: number): Answer;
     clearChat(): Answer;
     startPreview(devices?: { camera?: boolean; microphone?: boolean }): Promise<unknown>;
+    listDevices(): Promise<DeviceLists>;
+    useDevice(kind: 'camera' | 'microphone', deviceId: string): Promise<boolean>;
     setCamera(on: boolean): Promise<unknown>;
     setMicrophone(on: boolean): Promise<unknown>;
     setScreenShare(on: boolean): Promise<boolean>;
@@ -117,7 +135,7 @@ export interface StreamEngine {
     setQuality(quality: 'auto' | LayerQuality): void;
 }
 
-const refused = (code: string) => Object.assign(new Error(code), { code });
+const refused = (code: string) => new RealtimeError(code);
 const userOf = (user: string | number) => 'u:' + String(user);
 
 /** The cloud's answer to an action: done, or a refusal with its code. */
@@ -147,7 +165,7 @@ export class Stream {
 
     /**
      * Easy Stream's engine under the stream, which @wordplus/realtime-ui's stream views (its StreamView and the
-     * `<live-stream>` element) draw as Easy Stream does. @internal
+     * `<live-stream>` element) draw as Easy Stream does.
      */
     readonly engine: StreamEngine;
 
@@ -183,7 +201,7 @@ export class Stream {
         return this.last.chat;
     }
 
-    /** Whether this page waits for a place: the stream is full, and the join goes on by itself. */
+    /** Whether this page waits to take the picture: the join goes on by itself once it may. */
     get waiting(): boolean {
         return this.last.media === 'waiting';
     }
@@ -206,14 +224,16 @@ export class Stream {
     /**
      * `state` (StreamState), `viewers` (n), `tiles` (StreamTile[]), `message` (ChatMessage, each one new), `hands`
      * (StreamHand[], for its hosts), `invited` (a host asks this user on stage: `joinStage()`), `stage` (whether this page
-     * is on stage now), `waiting` ({ until }: full), `error` ({ code }), `change` (any of it).
+     * is on stage now), `waiting` ({ until }: the join goes on by itself then), `error` ({ code }), `change` (any of it).
      */
-    on(event: StreamEvent, fn: Listener): this {
+    on<K extends keyof StreamEvents>(event: K, fn: (...args: StreamEvents[K]) => void): this;
+    on(event: keyof StreamEvents, fn: Listener): this {
         this.listeners.on(event, fn);
         return this;
     }
 
-    off(event?: StreamEvent, fn?: Listener): this {
+    off<K extends keyof StreamEvents>(event?: K, fn?: (...args: StreamEvents[K]) => void): this;
+    off(event?: keyof StreamEvents, fn?: Listener): this {
         this.listeners.off(event, fn);
         return this;
     }
@@ -328,12 +348,24 @@ export class Stream {
         await this.engine.startPreview(devices);
     }
 
-    async setCamera(on: boolean): Promise<void> {
+    /**
+     * The browser's camera on the stage, or off with false: the device named, the one last named, or the browser's own
+     * choice, and named while on, it moves there.
+     */
+    async setCamera(on: boolean, options: DeviceOptions = {}): Promise<void> {
+        if (options.deviceId && !(await this.engine.useDevice('camera', options.deviceId))) throw refused('device_busy');
         await this.engine.setCamera(on);
     }
 
-    async setMicrophone(on: boolean): Promise<void> {
+    /** The browser's microphone, as `setCamera()` has its camera. */
+    async setMicrophone(on: boolean, options: DeviceOptions = {}): Promise<void> {
+        if (options.deviceId && !(await this.engine.useDevice('microphone', options.deviceId))) throw refused('device_busy');
         await this.engine.setMicrophone(on);
+    }
+
+    /** The cameras, microphones and speakers this browser has. Their names are empty until the browser gave the site one. */
+    devices(): Promise<DeviceLists> {
+        return this.engine.listDevices();
     }
 
     /** Shares a screen in place of the camera, or stops; whether it is shared now. */
@@ -375,8 +407,14 @@ export class Stream {
 
     // A moderator's.
 
-    kick(user: string | number): Promise<void> {
+    /** Out of the stream now, free to come back, as `remove()` is on a room and a group call. */
+    remove(user: string | number): Promise<void> {
         return done(this.engine.kick(userOf(user)));
+    }
+
+    /** The same as `remove()`. */
+    kick(user: string | number): Promise<void> {
+        return this.remove(user);
     }
 
     ban(user: string | number): Promise<void> {

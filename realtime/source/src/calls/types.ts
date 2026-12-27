@@ -79,7 +79,11 @@ export type SignalBody =
     // keep arriving and say it sent nothing — so the sender's capture has
     // stopped, and it is asked to open the device again. A client that does
     // not know the kind ignores it.
-    | { kind: 'reacquire'; source: 'microphone' | 'camera' };
+    | { kind: 'reacquire'; source: 'microphone' | 'camera' }
+    // An app's own message to the other side (P2PCallSession.sendData), in
+    // base64, which the session never reads. A client that does not know the
+    // kind ignores it.
+    | { kind: 'data'; payload: string };
 
 // A signal body as it travels: the two browsers seal it (cipher.ts), the
 // server only ever sees this shape.
@@ -105,6 +109,14 @@ export interface SfuHandoff {
     server?: string;
 }
 
+// The most a side sends of each video while the call goes through our relay,
+// kbit/s; missing or 0 for no limit. Ours to set at any time, for the relay's
+// traffic: a direct call costs it none and is never held to them.
+export interface RelayLimits {
+    camera?: number;
+    screen?: number;
+}
+
 export interface JoinAck {
     ok: boolean;
     error?: string;
@@ -119,6 +131,8 @@ export interface JoinAck {
     peer?: { user_id: CallUser | null; present: boolean; gone: boolean; epoch: number };
     replay?: SignalEnvelope[];
     sfu?: SfuHandoff;
+    // In force as this side joined; each pulse's reply says them again.
+    relay_limits?: RelayLimits;
 }
 
 export interface SignalAck {
@@ -184,6 +198,11 @@ export interface PulseAck {
     peer?: PeerPulse | null;
     // The relay's own verdict: the direct path is dead, here is the room.
     sfu?: SfuHandoff;
+    // How often to send a quality reading on a pulse, ms (quality.ts); 0 or
+    // missing for none.
+    qms?: number;
+    // In force now, on every reply while there are any: missing lifts them.
+    relay_limits?: RelayLimits;
 }
 
 export interface ServerMessage {

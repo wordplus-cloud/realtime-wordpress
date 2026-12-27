@@ -6,16 +6,22 @@
 //     <live-stream name="show:42" view="player"></live-stream>            or its parts, each where the page puts it:
 //     <live-stream name="show:42" view="chat" height="480"></live-stream> player, chat, details, studio
 //     <stream-studio name="show:42"></stream-studio>                      the studio alone, which only a host sees
+//     <live-stream name="show:42" view="studio-page" url="/shows/42" back-url="/studio"></live-stream>
+//                                                                       the studio as a page of its own, filling the
+//                                                                       element's height: the picture, Go live, and the
+//                                                                       chat, who is watching, the guests and the stream
+//                                                                       beside it
 //
 // The elements of one stream share one join, one chat and the player's state, however many there are. The script
 // (dist/realtime-ui-streams.min.js, window.wordplusRealtimeStreams) is apart from the call screen's realtime-ui.min.js,
 // so a page with calls alone never carries the live streams' views: @wordplus/realtime's rt.streamScreen() loads it. The
-// views draw in the page itself, as Easy Stream's do on any site: their classes are all `estream-`, and their
+// views draw in the page itself, as Easy Stream's do on any site: their classes are all `wplus-live-stream-`, and their
 // stylesheet goes into the page's head once. A page's prefix for the elements' names goes before these too
 // (element-names.ts): `shop` makes `<shop-live-stream>`.
 import { createRoot, type Root } from "react-dom/client";
 import type { EasyStreamClient } from "@wordplus/realtime-client/streams";
 import { EasyStreamParts, PART_NAMES, VIDEO_PARTS, type Part, type PartName, type PartOptions } from "./components/streams/parts.tsx";
+import type { StudioPageOptions } from "./components/streams/studio-page.tsx";
 import { errorText } from "./components/streams/words.ts";
 import { configureUi } from "./host.ts";
 import { direction, translator } from "./inc/translations.ts";
@@ -32,8 +38,11 @@ export interface StreamElementsSettings {
     prefix?: string;
 }
 
-/** The parts an element may be: the stream in one piece (`all`), or one of its parts. */
-const PARTS: readonly PartName[] = PART_NAMES.filter( ( name ) => [ "all", "player", "chat", "details", "studio" ].includes( name ) );
+/**
+ * The parts an element may be: the stream in one piece (`all`), or one of its parts, the studio as a page of its own
+ * (`studio-page`) among them.
+ */
+const PARTS: readonly PartName[] = PART_NAMES.filter( ( name ) => [ "all", "player", "chat", "details", "studio", "studio-page" ].includes( name ) );
 
 let lang = "en";
 let started = false;
@@ -125,7 +134,12 @@ function draw( group: Group ): void {
         const calls = pageCalls();
         if ( ! calls?.stream ) return;
         group.joining = true;
-        calls.stream( group.name, { video } ).then( ( stream ) => {
+        // With `token-url`, the route of the app's own that decides who is what, asked again as each token runs out.
+        const tokenUrl = attribute( group, "token-url" );
+        const joining = tokenUrl && calls.joinStream
+            ? calls.joinStream( () => calls.tokenFrom( tokenUrl, { stream: group.name } ), { video } )
+            : calls.stream( group.name, { video } );
+        joining.then( ( stream ) => {
             group.joining = false;
             if ( groups.get( group.name ) !== group ) return stream.leave();
             group.stream = stream;
@@ -138,7 +152,11 @@ function draw( group: Group ): void {
         return;
     }
 
-    for ( const element of group.elements ) element.mount.dir = direction( lang );
+    for ( const element of group.elements ) {
+        element.mount.dir = direction( lang );
+        // The studio page fills the height the page gives its element.
+        element.mount.style.height = element.view === "studio-page" ? "100%" : "";
+    }
     group.dialogs.dir = direction( lang );
 
     if ( group.error ) {
@@ -188,7 +206,7 @@ let keys = 0;
 /** `<live-stream name="show:42" view="player">`: a stream, or one of its parts. */
 class StreamElement extends HTMLElement {
     static readonly tag: string = "live-stream";
-    static readonly observedAttributes = [ "name", "view", "title", "cover", "url", "login-url", "studio-url", "chat", "height", "sticky" ];
+    static readonly observedAttributes = [ "name", "token-url", "view", "title", "cover", "url", "login-url", "studio-url", "back-url", "chat", "height", "sticky" ];
     readonly key = "s" + ++keys;
     /** Where its part draws: React's, so only React empties it. */
     mount = document.createElement( "div" );
@@ -199,18 +217,38 @@ class StreamElement extends HTMLElement {
         return view && PARTS.includes( view ) ? view : "all";
     }
 
+    /**
+     * Sets the attribute: React sets `view` as a property once the element is defined, as on a page that opens after
+     * another with a stream on it (a studio page after its player). Without it the getter alone threw.
+     */
+    set view( view: PartName | null | undefined ) {
+        if ( view ) this.setAttribute( "view", view );
+        else this.removeAttribute( "view" );
+    }
+
     options(): PartOptions {
         const height = Number( this.getAttribute( "height" ) );
         return {
             ...( Number.isFinite( height ) && height > 0 ? { height } : {} ),
             ...( this.hasAttribute( "sticky" ) ? { sticky: true } : {} ),
+            ...( this.view === "studio-page" ? { page: this.studioLinks() } : {} ),
+        };
+    }
+
+    /** The studio page's links: back (`back-url`), and the page where viewers watch (`url`), whole, to share. */
+    private studioLinks(): StudioPageOptions {
+        const back = this.getAttribute( "back-url" );
+        const page = this.getAttribute( "url" );
+        return {
+            ...( back ? { back } : {} ),
+            ...( page ? { page: new URL( page, document.baseURI ).href } : {} ),
         };
     }
 
     /** What kept the stream away, in place of its views. */
     refused( text: string ): void {
         const note = document.createElement( "p" );
-        note.className = "estream-theme estream-part estream-part--refused";
+        note.className = "wplus-live-stream-theme wplus-live-stream-part wplus-live-stream-part--refused";
         note.textContent = text;
         this.mount.replaceChildren( note );
     }
@@ -251,6 +289,9 @@ class StudioElement extends StreamElement {
     get view(): PartName {
         return "studio";
     }
+
+    /** Always the studio, whatever a framework sets. */
+    set view( _view: PartName | null | undefined ) {}
 }
 
 /** The page's prefix for the elements' names (element-names.ts): '' for their own. */

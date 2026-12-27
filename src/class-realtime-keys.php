@@ -82,7 +82,7 @@ if ( ! class_exists( 'WordPlus_Realtime_Keys' ) ) {
 		 * @return $this
 		 */
 		public function kind( $kind, $may_have, $newest = null ) {
-			if ( is_string( $kind ) && 1 === preg_match( '/^[a-z][a-z0-9]{0,15}$/', $kind ) && ! in_array( $kind, self::RESERVED, true ) && is_callable( $may_have ) ) {
+			if ( is_string( $kind ) && 1 === preg_match( '/^[a-z][a-z0-9]{0,15}$/D', $kind ) && ! in_array( $kind, self::RESERVED, true ) && is_callable( $may_have ) ) {
 				$this->kinds[ $kind ] = array( $may_have, is_callable( $newest ) ? $newest : null );
 			}
 
@@ -107,7 +107,7 @@ if ( ! class_exists( 'WordPlus_Realtime_Keys' ) ) {
 
 		/** @param mixed $label */
 		public static function valid_label( $label ) {
-			return is_string( $label ) && strlen( $label ) <= 256 && 1 === preg_match( '/^' . self::LABEL . '$/', $label );
+			return is_string( $label ) && strlen( $label ) <= 256 && 1 === preg_match( '/^' . self::LABEL . '$/D', $label );
 		}
 
 		/**
@@ -163,7 +163,7 @@ if ( ! class_exists( 'WordPlus_Realtime_Keys' ) ) {
 		 * @return string|null
 		 */
 		public function open( $value ) {
-			if ( ! is_string( $value ) || 1 !== preg_match( '/^(' . self::LABEL . '):' . self::FORMAT . '\.([A-Za-z0-9_-]+)$/', $value, $matches ) ) {
+			if ( ! is_string( $value ) || 1 !== preg_match( '/^(' . self::LABEL . '):' . self::FORMAT . '\.([A-Za-z0-9_-]+)$/D', $value, $matches ) ) {
 				return null;
 			}
 
@@ -189,7 +189,7 @@ if ( ! class_exists( 'WordPlus_Realtime_Keys' ) ) {
 		 * @return string|null
 		 */
 		public static function label_of( $value ) {
-			return is_string( $value ) && 1 === preg_match( '/^(' . self::LABEL . '):' . self::FORMAT . '\.[A-Za-z0-9_-]+$/', $value, $matches ) ? $matches[1] : null;
+			return is_string( $value ) && 1 === preg_match( '/^(' . self::LABEL . '):' . self::FORMAT . '\.[A-Za-z0-9_-]+$/D', $value, $matches ) ? $matches[1] : null;
 		}
 
 		/** Today, in UTC days since 1970, or the day of a unix time. */
@@ -292,15 +292,15 @@ if ( ! class_exists( 'WordPlus_Realtime_Keys' ) ) {
 			if ( 'd' === $kind ) {
 				// Any day up to tomorrow's: the directory keeps a profile while its user stays connected, so one sealed
 				// days ago may still come round.
-				return 0 !== $user_id && 1 === preg_match( '/^\d{1,9}$/', $rest ) && (int) $rest <= $this->day() + 1;
+				return 0 !== $user_id && 1 === preg_match( '/^\d{1,9}$/D', $rest ) && (int) $rest <= $this->day() + 1;
 			}
 
 			if ( 'u' === $kind ) {
-				return 0 !== $user_id && 1 === preg_match( '/^(-?\d{1,19}):(\d{1,9})$/', $rest, $matches ) && (int) $matches[1] === $user_id && (int) $matches[2] === $this->user_generation( $user_id );
+				return 0 !== $user_id && 1 === preg_match( '/^(-?\d{1,19}):(\d{1,9})$/D', $rest, $matches ) && (int) $matches[1] === $user_id && (int) $matches[2] === $this->user_generation( $user_id );
 			}
 
 			if ( 'ch' === $kind ) {
-				if ( 1 !== preg_match( '/^(.+):(\d{1,9})$/', $rest, $matches ) || '' === $this->room_label( $matches[1] ) ) {
+				if ( 1 !== preg_match( '/^(.+):(\d{1,9})$/D', $rest, $matches ) || '' === $this->room_label( $matches[1] ) ) {
 					return false;
 				}
 
@@ -329,7 +329,7 @@ if ( ! class_exists( 'WordPlus_Realtime_Keys' ) ) {
 			list( $kind, $rest ) = explode( ':', $label, 2 );
 			$newest              = '';
 
-			if ( 'ch' === $kind && 1 === preg_match( '/^(.+):\d{1,9}$/', $rest, $matches ) ) {
+			if ( 'ch' === $kind && 1 === preg_match( '/^(.+):\d{1,9}$/D', $rest, $matches ) ) {
 				$newest = $this->room_label( $matches[1] );
 			} elseif ( isset( $this->kinds[ $kind ] ) && null !== $this->kinds[ $kind ][1] ) {
 				$newest = (string) call_user_func( $this->kinds[ $kind ][1], $rest, $label );
@@ -532,14 +532,14 @@ if ( ! class_exists( 'WordPlus_Realtime_Keys' ) ) {
 
 			$master = get_site_option( self::MASTER_OPTION, '' );
 
-			if ( ! is_string( $master ) || 1 !== preg_match( '/^[0-9a-f]{64}$/', $master ) ) {
+			if ( ! is_string( $master ) || 1 !== preg_match( '/^[0-9a-f]{64}$/D', $master ) ) {
 				$master = bin2hex( random_bytes( 32 ) );
 
 				// Two requests making it at once keep the first one's: add_site_option() adds only when it's missing.
 				if ( ! add_site_option( self::MASTER_OPTION, $master ) ) {
 					$stored = get_site_option( self::MASTER_OPTION, '' );
 
-					if ( is_string( $stored ) && 1 === preg_match( '/^[0-9a-f]{64}$/', $stored ) ) {
+					if ( is_string( $stored ) && 1 === preg_match( '/^[0-9a-f]{64}$/D', $stored ) ) {
 						$master = $stored;
 					} else {
 						update_site_option( self::MASTER_OPTION, $master );

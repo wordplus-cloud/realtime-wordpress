@@ -26,8 +26,8 @@
  *
  * Screens and microphones are never moved: only a camera's sender is watched, and only a camera republished.
  */
-import {cameraPublish, cameraTune, droppedCameraCodecs, fitCameraTrack, heavySoftwareCodecs, CAMERA_STEP_DOWN_HEIGHT, CAMERA_TUNE_DEFAULTS, type CameraCodec, type CameraCodecCaps,
-    type CodecPolicy} from "./room-publish.js";
+import {cameraPublish, cameraTune, droppedCameraCodecs, fitCameraTrack, heavySoftwareCodecs, CAMERA_STEP_DOWN_HEIGHT, CAMERA_TUNE_DEFAULTS, type CallSettings, type CameraCodec,
+    type CameraCodecCaps, type CodecPolicy} from "./room-publish.js";
 import {checkedCameraChoice, type CameraCheckOptions, type CameraSwitch, type CheckedCameraChoice} from "./camera-check.js";
 
 // Each number below is the node's to change (its codec policy's tune, room-publish.ts cameraTune()), so the server can
@@ -134,10 +134,10 @@ export function stepsDown( codec: CameraCodec, lines: number ): boolean {
  * another codec instead.
  */
 export async function stepDownCamera( track: MediaStreamTrack, sender: RTCRtpSender | null | undefined, codec: CameraCodec,
-    to: number = CAMERA_STEP_DOWN_HEIGHT ): Promise<number | null> {
-    const lines = await fitCameraTrack( track, codec, false, to );
+    to: number = CAMERA_STEP_DOWN_HEIGHT, settings?: CallSettings | null ): Promise<number | null> {
+    const lines = await fitCameraTrack( track, codec, false, to, settings );
     if( ! lines || lines > to ) return null;
-    const top = cameraPublish( codec, Math.max( lines, CAMERA_STEP_DOWN_HEIGHT ) )?.top;
+    const top = cameraPublish( codec, Math.max( lines, CAMERA_STEP_DOWN_HEIGHT ), undefined, settings )?.top;
     try {
         const params = sender?.getParameters();
         // VP9 goes out as one encoding of three spatial layers: its bitrate is the top layer's

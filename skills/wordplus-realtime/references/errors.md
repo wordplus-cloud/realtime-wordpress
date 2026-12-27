@@ -10,7 +10,7 @@ Every refusal has a short code. The page hands it on as `code` (`e.code` of a re
 |---|---|---|
 | `not_licensed` | the server does not know the site key | the site credentials are wrong or revoked: activate a WordPlus plugin licence again, or connect again |
 | `not_included` | the site plan does not include realtime | upgrade the plan in the WordPlus Cloud account |
-| `wrong_origin` | the page is not on the licensed address of the site (with or without `www.`) | serve the page from the site address. A headless front end on another domain is not supported |
+| `wrong_origin` | the page is not on the licensed address of the site (with or without `www.`) | serve the page from the site address. A headless front end on another domain is not supported, nor a Capacitor app, whose pages are on an address of their own. An app in React Native, Swift or Kotlin is not refused ([mobile apps](mobile-apps.md)) |
 | `over_capacity` | a staging copy has its 25 people online | expected on a staging copy |
 | `try_later` | a server still starting | the page tries again by itself |
 | `bad_request` | the handshake was malformed | |
@@ -44,7 +44,7 @@ A page back after the 5 minutes a room keeps its events, or after more came than
 |---|---|
 | `not_allowed` | the room rule does not list the event in `emit`, or the user answer is `readOnly` |
 | `forbidden` | the tab is not in the room |
-| `bad_event` | a name the server does not take, or one kept for the room itself (`joined`, `join`, `leave`, `count`, `error`) |
+| `bad_event` | a name the server does not take, or one kept for the rooms themselves (`joined`, `join`, `leave`, `count`, `error`, `kicked`, `connect`, `disconnect`, `connect_error`, `state`, `online`) |
 | `rate_limited` | over 50 a second from the connection |
 | `too_large` | over 1 MB |
 | `timeout` | no ack in time (`room.timeout( ms )`) |
@@ -61,11 +61,11 @@ A page back after the 5 minutes a room keeps its events, or after more came than
 | `missing_signature`, `stale_signature`, `unknown_site`, `bad_signature` | the request signature was not taken: a site clock off by more than 5 minutes is `stale_signature` |
 | `not_included` | the plan does not include realtime |
 | `bad_request`, `bad_room` | no event, or a room name the server does not take |
-| `reserved` | an event named as one kept for the room itself (`joined`, `join`, `leave`, `count`, `error`) |
+| `reserved` | an event named as one kept for the rooms themselves (`joined`, `join`, `leave`, `count`, `error`, `kicked`, `connect`, `disconnect`, `connect_error`, `state`, `online`) |
 | `too_many`, `too_large` | over 1,000 rooms or users, or 100 events, or data over 1 MB |
 | `http_<status>`, or a WordPress error code | the server could not be reached |
 
-The webhook route answers the realtime server `401` (`missing_signature`, `stale_signature`, `bad_signature`) for a request it did not sign, and `500` (`handler_failed`) when a handler threw, so the server sends it again later.
+The webhook route answers the realtime server `401` (`missing_signature`, `stale_signature`, `bad_signature`) for a request it did not sign, `401` (`replayed_signature`) for a copy of a delivery it took already (each is taken once within its 5 minutes, and the server signs each try anew), and `500` (`handler_failed`) when a handler threw, so the server sends it again later.
 
 ## Calls
 
@@ -85,6 +85,7 @@ From `calls.start()`, `incoming.accept()`, `calls.group()`, `call.add()` and `gr
 | `ringing` | someone else in the call rings that person in now. The group call `invite` event has their ring |
 | `full` | the group call has as many people as one holds ([limits](limits.md)) |
 | `not_a_call` | `group.add()` in a group call your plugin named: only the group call of a call rings people in |
+| `not_moderated` | `group.moderate()` in the group call of a call, which has no host. `forbidden` from a page that is not the host ([the host](group-calls.md#the-host)) |
 | `encryption_unsupported` | the group call is encrypted end to end and this browser cannot encrypt each frame |
 | `no_encryption_worker` | the media client encryption worker is not there, or did not load |
 | `auth_failed`, `no_auth` | the site calls route did not answer, or the page has none |
@@ -95,3 +96,7 @@ From `calls.start()`, `incoming.accept()`, `calls.group()`, `call.add()` and `gr
 `decline()` rejects with `answered` when the call was already answered on another device. The `error` event of a group call says `publish_failed` for a track it could not send, and `encryption_failed` for a frame it could not encrypt or decrypt.
 
 How a call ended is in [calls](calls.md#why-a-call-ended).
+
+## Live streams
+
+`calls.stream()`, the acts of the host and of those who keep the chat, and a message sent to the chat reject with a code, each in [the refusals of live streams](streams.md#refusals).

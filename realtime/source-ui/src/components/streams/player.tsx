@@ -1,8 +1,11 @@
-import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject} from "react";
-import type {Appearance, Shape} from "./appearance.ts";
+import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject} from "react";
+import {onScreen, wideUpright, type Appearance, type Shape} from "./appearance.ts";
 import {useClient, useStream} from "./context.tsx";
-import {isBoolean, isNumber, oneOf, readPref, writePref} from "./prefs.ts";
+import {soundControls} from "./sound.ts";
+import {dropPref, isBoolean, isNumber, oneOf, readPref, writePref} from "./prefs.ts";
 import {scheduleOf, type StreamSession} from "./sessions.ts";
+import type {StreamRecording, StreamReplay} from "./recording.tsx";
+import {liftedStyle, useLiftOver} from "../../inc/lift-over.ts";
 
 // What the player knows beyond the stream's state: the stream as the page describes it, and what the
 // viewer set here (sound, the chat hidden, full screen, picture-in-picture). The UI reads it with
@@ -37,8 +40,18 @@ export interface StreamMeta {
     // The stream's Better Messages chat room, where that is its chat: Better Messages' placeholder for it, which
     // takes the light chat's place and Better Messages mounts the room into.
     room? : string;
+    // The stream's chat is a Better Messages room this visitor may enter only once logged in: the chat asks them to.
+    roomLogin? : boolean;
+    // How far behind live its viewers watch, in seconds: as near as their connection allows without it. With `onDelay`,
+    // which saves another with the stream, its host chooses it in the studio (DelayChoice).
+    delay? : number;
+    onDelay? : ( seconds : number ) => Promise<unknown>;
     // The stream's own words, each in place of the player's (StreamTexts).
     texts? : StreamTexts;
+    // Its recording, where the page records streams (recording.tsx): Record in the studio, REC over the picture.
+    recording? : StreamRecording;
+    // A recording of it to play on its page once it has ended.
+    replay? : StreamReplay;
 }
 
 // What viewers read at each moment, a stream's own in place of the player's: before it starts (`soon`, and a line of its
@@ -64,6 +77,10 @@ export interface Player extends StreamMeta {
     // The session to come, while one is planned (sessions.ts): said under the thanks of the one that ended, and in a
     // host's studio.
     next : StreamSession | null;
+    // How far behind live its viewers watch, s, and its host's choice of another, which the page saves with the stream:
+    // only where it can.
+    delay : number;
+    setDelay? : ( seconds : number ) => Promise<unknown>;
     volume : number;
     muted : boolean;
     // Whether this device lets a page set the volume (iOS doesn't: only muting).
@@ -83,6 +100,10 @@ export interface Player extends StreamMeta {
     fullscreen : boolean;
     canFullscreen : boolean;
     toggleFullscreen : () => void;
+    // The picture alone in iOS's own player, which takes the whole screen, where the player's full screen can only fill
+    // the window: whether it can now (asked as a menu opens, as the picture must have loaded), and going there.
+    canPictureFullscreen : () => boolean;
+    pictureFullscreen : () => void;
     pip : boolean;
     canPip : boolean;
     togglePip : () => void;
@@ -107,6 +128,11 @@ export interface Player extends StreamMeta {
     // The 3, 2, 1 over the picture before going live.
     countdown : number | null;
     setCountdown : ( n : number | null ) => void;
+    // Whether the player is on a phone (PHONE, or a settings page's preview drawn as one), where `appearance` is the
+    // phone's (onScreen()), and whether the site puts the chat over the picture there (Appearance.chatPhone `over`): a
+    // tall player on the page too, the picture at its top and the chat over its lower part.
+    phone : boolean;
+    phoneOver : boolean;
 }
 
 const noop = () => {};
@@ -114,6 +140,7 @@ const noop = () => {};
 const still : Player = {
     appearance: {},
     next: null,
+    delay: 0,
     volume: 1,
     muted: false,
     volumeSettable: false,
@@ -128,6 +155,8 @@ const still : Player = {
     fullscreen: false,
     canFullscreen: false,
     toggleFullscreen: noop,
+    canPictureFullscreen: () => false,
+    pictureFullscreen: noop,
     pip: false,
     canPip: false,
     togglePip: noop,
@@ -143,8 +172,41 @@ const still : Player = {
     speaker: '',
     setSpeaker: noop,
     countdown: null,
-    setCountdown: noop
+    setCountdown: noop,
+    phone: false,
+    phoneOver: false
 };
+
+// A phone: a touch screen at most 600px wide, or at most 500px tall, held sideways. A tablet is not one.
+export const PHONE = '(pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 500px)';
+
+const phoneQuery = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia( PHONE ) : null;
+
+// Whether this is a phone, again as it turns or a window is sized (a desktop's devices emulating one).
+function usePhoneMatch() : boolean {
+    const subscribe = useCallback( ( listener : () => void ) => {
+        const query = phoneQuery();
+        if( ! query || typeof query.addEventListener !== 'function' ) return noop;
+        query.addEventListener( 'change', listener );
+        return () => query.removeEventListener( 'change', listener );
+    }, [] );
+
+    return useSyncExternalStore( subscribe, () => phoneQuery()?.matches === true, () => false );
+}
+
+const uprightQuery = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia( '(orientation: portrait)' ) : null;
+
+// Whether the screen is held upright (as tall as wide or taller), again as it turns.
+function useHeldUpright() : boolean {
+    const subscribe = useCallback( ( listener : () => void ) => {
+        const query = uprightQuery();
+        if( ! query || typeof query.addEventListener !== 'function' ) return noop;
+        query.addEventListener( 'change', listener );
+        return () => query.removeEventListener( 'change', listener );
+    }, [] );
+
+    return useSyncExternalStore( subscribe, () => uprightQuery()?.matches === true, () => true );
+}
 
 const Context = createContext<Player>( still );
 
@@ -219,30 +281,76 @@ const inWindow = () : boolean =>
     typeof window !== 'undefined' && typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype
     && ( ! fullscreenEnabled() || ( typeof window.matchMedia === 'function' && window.matchMedia( '(hover: hover) and (pointer: fine)' ).matches ) );
 
+// The page under the player filling the window on a touch screen, held where it is: its body fixed to the window at the
+// place it was scrolled to, so the page is no taller than the window. `overflow: hidden` keeps a finger from scrolling it,
+// not the browser: an iPhone's Safari scrolled the page under the full screen as the keyboard rose for a field in it, and
+// the full screen slid down and back up with it, the picture with it, over half a second. With nothing to scroll, the
+// browser moves only the room above the keyboard, which the shell follows (keyboard.ts). Gives the page back where it was.
+function holdPage() : () => void {
+    const body = document.body;
+    const y = window.scrollY;
+    const before = { position: body.style.position, top: body.style.top, left: body.style.left, right: body.style.right };
+    body.style.position = 'fixed';
+    body.style.top = -y + 'px';
+    body.style.left = '0';
+    body.style.right = '0';
+
+    return () => {
+        Object.assign( body.style, before );
+        // At once, whatever the theme says: a page gliding back from the top as the full screen closes is a scroll
+        // nobody asked for. Inline and important, the one thing a theme's `html { scroll-behavior: smooth }` cannot
+        // outrank.
+        const html = document.documentElement;
+        const behavior = [ html.style.getPropertyValue( 'scroll-behavior' ), html.style.getPropertyPriority( 'scroll-behavior' ) ] as const;
+        html.style.setProperty( 'scroll-behavior', 'auto', 'important' );
+        window.scrollTo( 0, y );
+        html.style.setProperty( 'scroll-behavior', behavior[0], behavior[1] );
+    };
+}
+
 // What the player lifted over the page carries while it fills the window: its styles' hook, and where the player's own
 // tooltip goes then (tooltip.ts).
-export const WINDOW_ATTRIBUTE = 'data-estream-window';
+export const WINDOW_ATTRIBUTE = 'data-wplus-live-stream-window';
+
+// What the page opens over the player while it fills the window or the screen carries this, lifted after it.
+export const LIFTED_ATTRIBUTE = 'data-wplus-live-stream-lifted';
+
+// The box, frame and colours the browser gives a popover, taken off what is lifted (inc/lift-over.ts), apart from the
+// streams' stylesheet, whose every rule weighs two classes more.
+export const LIFTED_STYLE = liftedStyle( LIFTED_ATTRIBUTE );
 
 const VOLUME_STEP = 0.1;
 
 // `chatBeside`: the stream in parts has its chat on the page with the player, in one block (a ready layout) or a block
 // of its own, which the player shows and hides as the stream in one piece does, not only in its full screen.
-export function PlayerProvider( props : StreamMeta & { chat : boolean, root : RefObject<HTMLElement | null>, layout? : PlayerLayout, chatBeside? : boolean, children : ReactNode } ){
+// `phone`: drawn as on a phone whatever the screen (a settings page's preview of one); by default as PHONE says.
+// `fullscreen`: drawn as in the full screen, in its place on the page (a settings page's preview of it).
+export function PlayerProvider( props : StreamMeta & { chat : boolean, root : RefObject<HTMLElement | null>, layout? : PlayerLayout, chatBeside? : boolean, phone? : boolean, fullscreen? : boolean, children : ReactNode } ){
     const client = useClient();
     const { root } = props;
     const layout = props.layout ?? 'all';
+    const phoneMatch = usePhoneMatch();
+    const phone = props.phone ?? phoneMatch;
+    const [ videoShape, setVideoShape ] = useState<Shape>( '16:9' );
+    // A phone held upright with a picture that is not upright, where its Over the picture is Under (onScreen()): a
+    // settings page's preview of a phone is drawn held upright.
+    const uprightMatch = useHeldUpright();
+    const wide = phone && wideUpright( props.appearance, videoShape, props.phone !== undefined || uprightMatch );
+    const phoneOver = phone && props.appearance.chatPhone === 'over' && ! wide;
 
     const [ volume, setVolumeState ] = useState( () => readPref( 'volume', 1, isNumber ) );
     const [ muted, setMutedState ] = useState( () => readPref( 'muted', false, isBoolean ) );
-    const [ chatHidden, setChatHidden ] = useState( () => readPref( 'chat-hidden', false, isBoolean ) );
-    // Full screen: the screen's (the browser's Fullscreen API), or the window's, on a desktop.
+    const [ chatHidden, setChatHidden ] = useState( () => { dropPref( 'chat-hidden' ); return readPref( 'chat-hidden', false, isBoolean, true ); } );
+    // Full screen: the screen's (the browser's Fullscreen API), or the window's, on a desktop; or a preview's, drawn so
+    // in its place, which never takes the screen or the window.
     const [ screenFull, setScreenFull ] = useState( false );
     const [ windowFull, setWindowFull ] = useState( false );
-    const fullscreen = screenFull || windowFull;
+    const fullscreen = screenFull || windowFull || props.fullscreen === true;
+    // The appearance on this screen (onScreen()): the chat and the details where the site puts them here.
+    const appearance = useMemo( () => onScreen( props.appearance, phone, fullscreen, wide ), [ props.appearance, phone, fullscreen, wide ] );
     const [ pip, setPip ] = useState( false );
     const [ primary, setPrimary ] = useState<HTMLVideoElement | null>( null );
     const [ height, setHeight ] = useState( 0 );
-    const [ videoShape, setVideoShape ] = useState<Shape>( '16:9' );
     const [ speaker, setSpeakerState ] = useState( () => readPref( 'speaker', '', ( v ) : v is string => typeof v === 'string' ) );
     const [ countdown, setCountdown ] = useSharedCountdown( client );
     const setSpeaker = useCallback( ( id : string ) => {
@@ -258,6 +366,42 @@ export function PlayerProvider( props : StreamMeta & { chat : boolean, root : Re
         const quality = readPref( 'quality', 'auto', oneOf( 'auto', 'high', 'medium', 'low' ) );
         if( quality !== 'auto' ) client.setQuality?.( quality );
     }, [ client ] );
+
+    // How far behind live to watch is the stream's to say, never the viewer's to choose.
+    // Its host's choice is back as it was
+    // where the page could not save it, unless they chose again meanwhile.
+    const [ delay, setDelayed ] = useState( props.delay ?? 0 );
+    const { onDelay } = props;
+    const saves = useRef<{ confirmed : number, pending : Promise<void> | null }>( { confirmed: delay, pending: null } );
+    useEffect( () => {
+        saves.current.confirmed = props.delay ?? 0;
+        if( ! saves.current.pending ) setDelayed( saves.current.confirmed );
+    }, [ props.delay ] );
+    useEffect( () => {
+        if( delay > 0 ) client.setDelay?.( delay );
+    }, [ client, delay ] );
+    const setDelay = useMemo( () => onDelay && ( ( seconds : number ) => {
+        setDelayed( seconds );
+        // The site tells everyone watching on each save. Finish one before sending the next, skipping any
+        // choices already overtaken while it waited. Only a confirmed choice can be restored on failure.
+        const state = saves.current;
+        const save = async () => {
+            if( state.pending !== next ) return;
+            try {
+                await onDelay( seconds );
+                state.confirmed = seconds;
+            } catch ( e ) {
+                if( state.pending !== next ) return;
+                setDelayed( state.confirmed );
+                throw e;
+            } finally {
+                if( state.pending === next ) state.pending = null;
+            }
+        };
+        const next : Promise<void> = ( state.pending ?? Promise.resolve() ).then( save, save );
+        state.pending = next;
+        return next;
+    } ), [ onDelay ] );
 
     // The statistics over the picture, open or not (stats.tsx); not kept for the next visit. The list of the player's
     // keys (shortcuts.tsx), from ?.
@@ -283,7 +427,7 @@ export function PlayerProvider( props : StreamMeta & { chat : boolean, root : Re
 
     const toggleChat = useCallback( () => {
         setChatHidden( ( hidden ) => {
-            writePref( 'chat-hidden', ! hidden );
+            writePref( 'chat-hidden', ! hidden, true );
             return ! hidden;
         } );
     }, [] );
@@ -317,6 +461,7 @@ export function PlayerProvider( props : StreamMeta & { chat : boolean, root : Re
         const page = document.documentElement;
         const overflow = page.style.overflow;
         page.style.overflow = 'hidden';
+        const release = window.matchMedia?.( '(pointer: coarse)' ).matches ? holdPage() : null;
 
         const escape = ( event : Event ) => {
             if( ( event as globalThis.KeyboardEvent ).key === 'Escape' && ! event.defaultPrevented ) setWindowFull( false );
@@ -326,6 +471,7 @@ export function PlayerProvider( props : StreamMeta & { chat : boolean, root : Re
         return () => {
             document.removeEventListener( 'keydown', escape );
             page.style.overflow = overflow;
+            release?.();
             try {
                 element.hidePopover();
             } catch ( e ) {
@@ -335,6 +481,9 @@ export function PlayerProvider( props : StreamMeta & { chat : boolean, root : Re
             element.removeAttribute( WINDOW_ATTRIBUTE );
         };
     }, [ windowFull, root ] );
+
+    // What the page opens on its body then, a reaction strip, a tooltip or a menu of a chat beside the stream, over it.
+    useLiftOver( screenFull || windowFull, root, LIFTED_ATTRIBUTE );
 
     const ios = primary as IosVideo | null;
     const canFullscreen = ( ( fullscreenEnabled() || inWindow() ) && root.current !== null ) || Boolean( ios?.webkitEnterFullscreen && ios.webkitSupportsFullscreen !== false );
@@ -370,6 +519,20 @@ export function PlayerProvider( props : StreamMeta & { chat : boolean, root : Re
         // An iPhone without popovers (before iOS 17): only a <video> goes full screen, the picture alone.
         ( primary as IosVideo | null )?.webkitEnterFullscreen?.();
     }, [ root, primary, windowFull ] );
+
+    // Where the player's full screen fills the window and the browser cannot put an element full screen, an iPhone's
+    // since iOS 17, the main picture alone in iOS's own player, which takes the whole screen, the browser's bars too, with
+    // iOS's own controls and none of the player's or the chat. Only a picture that has loaded can go
+    // (webkitSupportsFullscreen); desktop browsers have the method too and put the player itself full screen. Coming back,
+    // iOS pauses the picture, which is played again (media.tsx over WebRTC, the chunks' clock in chunks), and the player
+    // is as it was, filling the window or on the page.
+    const canPictureFullscreen = useCallback( () => {
+        const video = primary as IosVideo | null;
+        return ! fullscreenEnabled() && inWindow() && typeof video?.webkitEnterFullscreen === 'function' && video.webkitSupportsFullscreen === true;
+    }, [ primary ] );
+    const pictureFullscreen = useCallback( () => {
+        if( canPictureFullscreen() ) ( primary as IosVideo ).webkitEnterFullscreen!();
+    }, [ primary, canPictureFullscreen ] );
 
     const canPip = typeof document !== 'undefined' && Boolean( document.pictureInPictureEnabled ) && primary !== null && ! primary.disablePictureInPicture;
 
@@ -416,11 +579,16 @@ export function PlayerProvider( props : StreamMeta & { chat : boolean, root : Re
         cover: props.cover,
         preview: props.preview,
         placeLogo: props.placeLogo,
-        appearance: props.appearance,
+        appearance,
         studioUrl: props.studioUrl,
         connectUrl: props.connectUrl,
         room: props.room,
+        roomLogin: props.roomLogin,
         texts: props.texts,
+        delay,
+        setDelay,
+        recording: props.recording,
+        replay: props.replay,
         volume,
         muted,
         volumeSettable: canSetVolume(),
@@ -435,6 +603,8 @@ export function PlayerProvider( props : StreamMeta & { chat : boolean, root : Re
         fullscreen,
         canFullscreen,
         toggleFullscreen,
+        canPictureFullscreen,
+        pictureFullscreen,
         pip,
         canPip,
         togglePip,
@@ -450,9 +620,11 @@ export function PlayerProvider( props : StreamMeta & { chat : boolean, root : Re
         speaker,
         setSpeaker,
         countdown,
-        setCountdown
-    } ), [ title, scheduled, sessions, next, props.url, props.loginUrl, props.cover, props.preview, props.placeLogo, props.appearance, props.studioUrl, props.connectUrl, props.room, props.texts, props.chat, props.chatBeside, layout, root, volume, muted, setVolume, setMuted,
-        chatHidden, toggleChat, fullscreen, canFullscreen, toggleFullscreen, pip, canPip, togglePip, height, videoShape, statsOpen, toggleStats, keysOpen, speaker, setSpeaker, countdown ] );
+        setCountdown,
+        phone,
+        phoneOver
+    } ), [ title, scheduled, sessions, next, props.url, props.loginUrl, props.cover, props.preview, props.placeLogo, appearance, props.studioUrl, props.connectUrl, props.room, props.roomLogin, props.texts, delay, setDelay, props.recording, props.replay, props.chat, props.chatBeside, layout, root, volume, muted, setVolume, setMuted,
+        chatHidden, toggleChat, fullscreen, canFullscreen, toggleFullscreen, canPictureFullscreen, pictureFullscreen, pip, canPip, togglePip, height, videoShape, statsOpen, toggleStats, keysOpen, speaker, setSpeaker, countdown, phone, phoneOver ] );
 
     return <Context.Provider value={ player }>{ props.children }</Context.Provider>;
 }
@@ -461,18 +633,19 @@ export function PlayerProvider( props : StreamMeta & { chat : boolean, root : Re
 // p picture-in-picture, i the statistics, ? the list of them all (shortcuts.tsx); on the picture itself, the up and down
 // arrows set the volume.
 export function useShortcuts( player : Player ){
+    const client = useClient();
     return useCallback( ( event : KeyboardEvent ) => {
         if( event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ) return;
 
         const target = event.target as HTMLElement;
         if( target.closest( 'input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"]' ) ) return;
 
-        const onPicture = target.classList.contains( 'estream-stage' );
+        const onPicture = target.classList.contains( 'wplus-live-stream-stage' );
         let handled = true;
 
         switch( event.key.toLowerCase() ){
             case 'm':
-                player.setMuted( ! player.muted );
+                soundControls( player, client, client.getState().audioBlocked ).toggle();
                 break;
             case 'f':
                 if( player.canFullscreen ) player.toggleFullscreen(); else handled = false;
@@ -490,17 +663,19 @@ export function useShortcuts( player : Player ){
                 player.setKeysOpen( true );
                 break;
             case 'arrowup':
-                if( onPicture && player.volumeSettable ) player.setVolume( ( player.muted ? 0 : player.volume ) + VOLUME_STEP ); else handled = false;
+            case 'arrowdown': {
+                if( ! onPicture || ! player.volumeSettable ) return;
+                const { level, setVolume } = soundControls( player, client, client.getState().audioBlocked );
+                if( event.key.toLowerCase() === 'arrowup' ) setVolume( level + VOLUME_STEP );
+                else if( level > 0 ) setVolume( level - VOLUME_STEP );
                 break;
-            case 'arrowdown':
-                if( onPicture && player.volumeSettable ) player.setVolume( ( player.muted ? 0 : player.volume ) - VOLUME_STEP ); else handled = false;
-                break;
+            }
             default:
                 handled = false;
         }
 
         if( handled ) event.preventDefault();
-    }, [ player ] );
+    }, [ player, client ] );
 }
 
 // Now, again every `everyMs` while `on`: for clocks.

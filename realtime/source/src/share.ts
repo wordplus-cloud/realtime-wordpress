@@ -16,7 +16,11 @@
  * - **Leaving:** the socket leaves with the last of them. One that leaves while others stay sends its farewell
  *   on it, if it named one (Channel.farewell), so the server lets go of what that tab joined there:
  *   closed, its page hidden, or its tab gone (remote.ts).
+ * - **Away:** the clock that joins what each tab says of its use (activity.ts) is here, beside the socket. It tells the
+ *   server `activity { idle }` when that changes, and first thing on every new socket while nobody uses any of them, so
+ *   a reconnect or a move doesn't show the user back. A server from before it ignores the event.
  */
+import { ActivityClock, type ActivityMark } from './activity.js';
 import type { Link, Listener, MemberSpec, PendingSocket, Sink } from './channel.js';
 
 /** How a shared namespace gets its one link on a connection: the hub's attach. */
@@ -40,6 +44,11 @@ export class SharedNamespace {
     /** A move's readies under way: the new socket, and each sharer's `ready`. */
     private preparing: { next: PendingSocket, values: Map<Sharer, Promise<unknown>> } | null = null;
     private closed = false;
+    private readonly clock = new ActivityClock(() => this.tell());
+    /** Whether the socket's server was told nobody uses the tabs; a new socket's takes it that somebody does. */
+    private told = false;
+    /** The same of a move's new socket, until it takes over. */
+    private toldNext = false;
 
     constructor(make: LinkMaker, first: MemberSpec, private readonly onEmpty: () => void) {
         const spec: MemberSpec = {
@@ -57,6 +66,7 @@ export class SharedNamespace {
     join(spec: MemberSpec, sink: Sink): Link {
         const sharer: Sharer = { spec, sink, open: false, parting: null };
         this.sharers.push(sharer);
+        this.clock.here(sharer);
 
         // Joining a socket that is up, or one the server refused: told at once, as at a connect.
         queueMicrotask(() => {
@@ -84,7 +94,18 @@ export class SharedNamespace {
             farewell: (event: string | null, args: unknown[]) => {
                 sharer.parting = event ? { event, args } : null;
             },
+            activity: (mark: ActivityMark) => {
+                if (this.sharers.includes(sharer)) this.clock.mark(sharer, mark);
+            },
         };
+    }
+
+    /** The server told whether nobody uses the tabs, if it doesn't know already. */
+    private tell(): void {
+        const idle = this.clock.idle;
+        if (!this.connected || idle === this.told) return;
+        this.told = idle;
+        this.link.emit('activity', [{ idle }]);
     }
 
     private leave(sharer: Sharer): void {
@@ -96,11 +117,13 @@ export class SharedNamespace {
         if (this.sharers.length === 0) {
             if (this.closed) return;
             this.closed = true;
+            this.clock.stop();
             this.link.close();
             this.onEmpty();
-        } else if (sharer.parting && this.connected) {
+        } else {
             // The socket stays with the others: what this one joined on it goes.
-            this.link.emit(sharer.parting.event, sharer.parting.args);
+            if (sharer.parting && this.connected) this.link.emit(sharer.parting.event, sharer.parting.args);
+            this.clock.gone(sharer);
         }
     }
 
@@ -116,6 +139,9 @@ export class SharedNamespace {
                 this.connected = true;
                 this.sid = sid;
                 this.refusal = null;
+                // Before any tab says who its user is, so they aren't shown online first.
+                this.told = false;
+                this.tell();
                 for (const sharer of [...this.sharers]) {
                     sharer.open = true;
                     sharer.sink.opened(sid);
@@ -135,6 +161,8 @@ export class SharedNamespace {
             prepare: (next) => this.prepare(next),
             moved: (values) => {
                 const given = values instanceof Map ? values as Map<Sharer, unknown> : new Map<Sharer, unknown>();
+                this.told = this.toldNext;
+                this.tell();
                 for (const sharer of [...this.sharers]) {
                     if (given.has(sharer)) {
                         sharer.sink.moved(given.get(sharer));
@@ -152,6 +180,8 @@ export class SharedNamespace {
     /** Every sharer's `ready` on the move's new socket (one without a ready answers at once), those that join meanwhile too. */
     private async prepare(next: PendingSocket): Promise<Map<Sharer, unknown>> {
         const values = new Map<Sharer, Promise<unknown>>();
+        this.toldNext = this.clock.idle;
+        if (this.toldNext) next.emit('activity', { idle: true });
         for (const sharer of this.sharers) values.set(sharer, sharer.sink.prepare(next));
         this.preparing = { next, values };
 

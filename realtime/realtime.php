@@ -37,7 +37,7 @@ if ( ! isset( $GLOBALS['wordplus_realtime_copies'] ) || ! is_array( $GLOBALS['wo
 	$GLOBALS['wordplus_realtime_copies'] = array();
 }
 
-$GLOBALS['wordplus_realtime_copies'][ __FILE__ ] = '1.0.46';
+$GLOBALS['wordplus_realtime_copies'][ __FILE__ ] = '1.0.196';
 
 if ( ! function_exists( 'wordplus_realtime_newest' ) ) {
 	/**

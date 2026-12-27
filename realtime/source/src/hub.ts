@@ -31,6 +31,14 @@
  * answers pauses direct connections for an hour. A failed
  * connect is the manager's (`error`), heard once, whatever namespaces it
  * carries; a namespace's refusal is no node's failure.
+ *
+ * Without direct connections (`direct: false`, for a page whose CSP may name
+ * the realtime server alone; rooms()' `embedded` takes them since 1.0.88,
+ * embedded.ts), the connection only ever goes through the realtime
+ * server's own name: no node is
+ * kept or read, a `direct` offer is never taken, and a drain moves the whole
+ * connection make before break to the realtime server, whose load balancer
+ * sends it to a node that stays.
  */
 import { Manager, type ManagerOptions, type Socket } from 'socket.io-client';
 import { type Link, type Listener, Listeners, type MemberSpec, type PendingSocket, type Sink, type TimedEmitter, timedReply } from './channel.js';
@@ -64,6 +72,8 @@ export interface HubOptions {
     options?: Partial<ManagerOptions>;
     /** The page, whose CSP violations say a node is blocked. A SharedWorker has none. */
     doc?: Pick<Document, 'addEventListener' | 'removeEventListener'> | null;
+    /** False: never a node directly, only the realtime server's own name, and no node cache (above). True by default. */
+    direct?: boolean;
     /** Stand-ins for tests. */
     manager?: ManagerFactory;
     random?: () => number;
@@ -78,6 +88,8 @@ export class Hub {
     readonly random: () => number;
     /** A store read at once (localStorage, memory): a direct offer needs no wait for a read. */
     readonly storeReadsAtOnce: boolean;
+    /** Whether the connection may go to a node directly, or only through the realtime server's own name. */
+    readonly direct: boolean;
 
     private readonly timers = new Set<ReturnType<typeof setTimeout>>();
     private readonly makeManager: ManagerFactory;
@@ -95,7 +107,9 @@ export class Hub {
         this.server = options.server;
         this.random = options.random ?? Math.random;
         this.makeManager = options.manager ?? defaultManager;
-        const store = options.store ?? null;
+        this.direct = options.direct !== false;
+        // Without direct connections no node is kept, nor read from what other products of the page kept.
+        const store = this.direct ? options.store ?? null : null;
         this.storeReadsAtOnce = !store || !!store.readNow;
         if (store) this.nodes.setStore(store);
         if (!this.storeReadsAtOnce) {
@@ -624,7 +638,7 @@ export class Connection {
             return;
         }
         if (event === 'nodes') {
-            if (manager === this.manager || manager === this.move?.manager) this.hub.nodes.update(this.hub.server, (args[0] as { nodes?: unknown } | undefined)?.nodes);
+            if (this.hub.direct && (manager === this.manager || manager === this.move?.manager)) this.hub.nodes.update(this.hub.server, (args[0] as { nodes?: unknown } | undefined)?.nodes);
             return;
         }
 
@@ -645,6 +659,9 @@ export class Connection {
             return;
         }
         if (manager !== this.manager) return;
+
+        // Without direct connections, an offer of a node is no business of this connection.
+        if (request?.reason === 'direct' && !this.hub.direct) return;
 
         // A direct offer is decided on the stored cache: a pause another tab stored holds, however slow its first read.
         if (request?.reason === 'direct' && !this.hub.storeReadsAtOnce) {
@@ -668,14 +685,16 @@ export class Connection {
         }
         if (direct && this.hub.nodes.paused(server)) return;
 
-        // A direct offer it can't use leaves the connection where it is (migrateTarget).
-        const target = migrateTarget(request, server, managerUrl(manager));
+        // A direct offer it can't use leaves the connection where it is (migrateTarget). Without direct connections a
+        // drain goes to the realtime server, whichever node it names, and nothing is kept.
+        const named = migrateTarget(request, server, managerUrl(manager));
+        const target = named && !this.hub.direct ? server : named;
         if (!target) return;
 
         // Should the connection drop before its move, it reconnects there too, rather than to a node going away.
         aim(manager, target, server);
-        if (direct) this.hub.nodes.offered(target, server, request?.nodes);
-        else this.hub.nodes.remember(target, server, request?.nodes);
+        if (this.hub.direct && direct) this.hub.nodes.offered(target, server, request?.nodes);
+        else if (this.hub.direct) this.hub.nodes.remember(target, server, request?.nodes);
 
         const timer = this.hub.later(() => {
             this.scheduled = null;
@@ -793,7 +812,7 @@ export class Connection {
         move.manager.reconnection(true);
         // Its reconnects wait for its node no longer than any connect to a node.
         aim(move.manager, move.target, server);
-        this.hub.nodes.remember(move.target, server, move.request?.nodes);
+        if (this.hub.direct) this.hub.nodes.remember(move.target, server, move.request?.nodes);
         // Its connect came before it took over, so the handlers skipped it.
         this.hub.nodes.reached(move.target, server);
 

@@ -1,4 +1,4 @@
-import { _x } from "../inc/globals.ts";
+import { _x, sprintf } from "../inc/globals.ts";
 import { setUiUsers } from "../host.ts";
 import type { CallPerson } from "../components/calls/context.ts";
 import { infoOf, type CallUser, type SdkCall, type SdkCalls, type SdkGroupCall, type SdkIncoming } from "./types.ts";
@@ -12,7 +12,28 @@ const REFUSED: Record<string, string> = {
     auth_failed: 'your calls route did not answer with a token: is it added on your server?',
     no_auth: 'the page has no calls route in its settings',
     bad_request: 'the call name or the person called is not one calls take',
+    locked: 'a host locked the call (Lock Room), and this user was not in it, or was removed from it',
+    banned: 'a host banned this user from the call (Remove and Ban from Calls), until the time in the error\'s until',
 };
+
+/**
+ * Why a join was refused, in the user's words: a locked call, a ban with until when (as Better Messages' banner says
+ * it), a rule that said no, or anything else.
+ */
+export function refusalNotice( error: unknown ): string {
+    const code = ( error as { code?: string } | null )?.code;
+    if ( code === 'locked' ) return _x( 'This call is locked', 'Call Screen', 'bp-better-messages' );
+    if ( code === 'banned' ) {
+        const until = Number( ( error as { until?: unknown } ).until );
+        if ( ! Number.isFinite( until ) || until <= 0 ) return _x( 'A moderator removed you from this call until it ends', 'Call Moderation', 'bp-better-messages' );
+        const lang = ( typeof document !== 'undefined' && document.documentElement.lang ) || undefined;
+        const when = new Intl.DateTimeFormat( lang, { dateStyle: 'medium', timeStyle: 'short' } ).format( new Date( until ) );
+        return sprintf( _x( 'A moderator removed you from the calls of this conversation until %s', 'Message when user was banned from group calls', 'bp-better-messages' ), when );
+    }
+    return code === 'forbidden'
+        ? _x( 'You cannot make this call', 'Call Screen', 'bp-better-messages' )
+        : _x( 'This call could not be connected', 'Call Screen', 'bp-better-messages' );
+}
 
 /**
  * The page's one controller for its calls: the elements and a React CallScreen on the same page share it, so a call
@@ -25,10 +46,25 @@ export function controllerFor( calls: SdkCalls, options: { add?: boolean } = {} 
     return controller;
 }
 
+/**
+ * What a group call turns on as it starts: what a spot's `join-with` names where the page joins by itself (its `join`),
+ * and what the call between two sent where it became this one. When not given, what the call screen's `devicesOnJoin` says.
+ */
+export interface JoinMedia {
+    microphone: boolean;
+    camera: boolean;
+}
+
+/** A spot's `join-with` (`microphone`, `camera`, or both, space-separated) as what its join turns on: nothing without it. */
+export function joinMedia( joinWith: string | null | undefined ): JoinMedia {
+    const named = ( joinWith ?? '' ).split( /\s+/ );
+    return { microphone: named.includes( 'microphone' ), camera: named.includes( 'camera' ) };
+}
+
 /** What is on the screen: a call between two people, or a group call, and how it adds people. */
 export type Showing =
     | { kind: 'call'; call: SdkCall; peer: { name: string; avatar?: string }; people?: () => Promise<CallPerson[]>; add?: ( person: CallPerson ) => Promise<void> }
-    | { kind: 'group'; group: SdkGroupCall; name: string; type: 'audio' | 'video'; title: string; people?: () => Promise<CallPerson[]>; add?: ( person: CallPerson ) => Promise<void> };
+    | { kind: 'group'; group: SdkGroupCall; name: string; type: 'audio' | 'video'; title: string; media?: JoinMedia; people?: () => Promise<CallPerson[]>; add?: ( person: CallPerson ) => Promise<void> };
 
 export interface CallsView {
     rings: SdkIncoming[];
@@ -66,8 +102,8 @@ export function namePattern( pattern: string ): RegExp {
 /**
  * The page's calls as the screens show them, with the SDK's call screen's behaviour: every call ringing here gets a
  * ring, one call is on the screen at a time and a call ringing during it is answered busy, a call that becomes a group
- * call goes on in its room, and a call that can't start says why for a moment. Add Person is offered where the app
- * lists whom a user may add (`add`).
+ * call goes on in its room, a call that can't start says why for a moment, and leaving the page during a call asks
+ * first. Add Person is offered where the app lists whom a user may add (`add`).
  */
 export class CallsController {
     private view: CallsView = { rings: [], showing: null, notice: null, spot: null, chat: null };
@@ -77,6 +113,8 @@ export class CallsController {
     private spots: Array<{ pattern: RegExp; element: HTMLElement; rank: number; chat: boolean }> = [];
     private noticeTimer: ReturnType<typeof setTimeout> | null = null;
     private owners: Array<{ pattern: RegExp; take: ( call: OwnedCall ) => void }> = [];
+    /** The group calls being joined (join()), until the cloud answers: a second join of one meanwhile asks nothing. */
+    private readonly joining = new Set<string>();
 
     /**
      * Hands the calls whose names match `pattern` (`support:{a}:{b}`) to a plugin's own screen, in place of ours: their
@@ -143,6 +181,9 @@ export class CallsController {
         return this.owners.find( ( owner ) => owner.pattern.test( name ) );
     }
 
+    /** Whether a call button is asking the app's route for a token. */
+    private asking = false;
+
     constructor( readonly calls: SdkCalls, private options: { add?: boolean } = {} ) {
         calls.on( 'incoming', ( incoming: SdkIncoming ) => this.ring( incoming ) );
     }
@@ -177,16 +218,47 @@ export class CallsController {
         }
     }
 
-    /** Joins the group call `name`: what `<room-button>` does. */
-    async join( name: string, type: 'audio' | 'video', title: string ): Promise<void> {
-        const owner = this.ownerOf( name );
-        if ( this.busy && ! owner ) return;
+    /**
+     * Calls `to` with a token from the app's own route, which decides whether they may be called: what `<call-button
+     * token-url>` does. Once while it asks: a second click asks for no second call. `name`: the call's name for a chat that
+     * shows it, which the route may put on the token (`callToken`'s `name`).
+     */
+    async placeWithToken( url: string, to: CallUser, type: 'audio' | 'video', peer: { name: string; avatar?: string }, name?: string ): Promise<void> {
+        if ( this.busy || this.asking ) return;
+        this.asking = true;
+        setUiUsers( [ [ to, peer ] ] );
         try {
-            const group = await this.calls.group( name, { type } );
-            if ( owner ) return owner.take( { kind: 'group', group } );
-            this.set( { showing: { kind: 'group', group, name, type, title, ...this.adding( name, group ) } } );
+            const call = await this.calls.startCall( await this.calls.tokenFrom( url, { to, type, ...( name ? { name } : {} ) } ) );
+            const owner = this.ownerOf( call.name );
+            if ( owner ) return owner.take( { kind: 'call', call } );
+            this.showCall( call, peer );
         } catch ( error ) {
             this.refused( error );
+        } finally {
+            this.asking = false;
+        }
+    }
+
+    /**
+     * Joins the group call `name`: what `<room-button>` does, and a spot with `join`. Once while it is being joined: a
+     * second click, or a second spot that joins it, asks nothing more. `media`: what it turns on as it joins, the
+     * microphone and on a video call the camera when not given (JoinMedia). `tokenUrl`: the app's own route, which decides
+     * who joins and gets `?call=meeting:7&type=video`.
+     */
+    async join( name: string, type: 'audio' | 'video', title: string, media?: JoinMedia, tokenUrl?: string | null ): Promise<void> {
+        const owner = this.ownerOf( name );
+        if ( ( this.busy && ! owner ) || this.joining.has( name ) ) return;
+        this.joining.add( name );
+        try {
+            const group = tokenUrl
+                ? await this.calls.joinGroupCall( await this.calls.tokenFrom( tokenUrl, { call: name, type } ) )
+                : await this.calls.group( name, { type } );
+            if ( owner ) return owner.take( { kind: 'group', group } );
+            this.set( { showing: { kind: 'group', group, name, type, title, ...( media ? { media } : {} ), ...this.adding( name, group ) } } );
+        } catch ( error ) {
+            this.refused( error );
+        } finally {
+            this.joining.delete( name );
         }
     }
 
@@ -218,9 +290,12 @@ export class CallsController {
     }
 
     private showCall( call: SdkCall, peer: { name: string; avatar?: string } ): void {
-        // Someone was added: the call goes on as a group call in its room, on the same screen.
+        // Someone was added: the call goes on as a group call in its room, on the same screen, with the camera and the
+        // microphone as they were. The call's window closes its devices as it goes, and the group's opens them again: with
+        // no word of them, both people were in it with everything off, in the middle of what they said.
         call.on( 'group', ( group: SdkGroupCall ) => {
-            this.set( { showing: { kind: 'group', group, name: call.name, type: call.type, title: '', ...this.adding( call.name, group ) } } );
+            const media = call.camera === undefined && call.microphone === undefined ? undefined : { microphone: !! call.microphone, camera: !! call.camera };
+            this.set( { showing: { kind: 'group', group, name: call.name, type: call.type, title: '', media, ...this.adding( call.name, group ) } } );
         } );
         this.set( { showing: { kind: 'call', call, peer, ...this.adding( call.name, call ) } } );
     }
@@ -263,9 +338,7 @@ export class CallsController {
         const code = ( error as { code?: string } | null )?.code;
         // For the developer, who otherwise sees a notice for the user alone and no reason (an SDK review, 2026-10-14).
         console.warn( 'wordplus-realtime: a call did not start (' + ( code ?? 'error' ) + ')' + ( REFUSED[ code ?? '' ] ? ': ' + REFUSED[ code ?? '' ] : '' ), error );
-        this.say( code === 'forbidden'
-            ? _x( 'You cannot make this call', 'Call Screen', 'bp-better-messages' )
-            : _x( 'This call could not be connected', 'Call Screen', 'bp-better-messages' ) );
+        this.say( refusalNotice( error ) );
     }
 
     private say( notice: string ): void {
@@ -274,8 +347,21 @@ export class CallsController {
         this.noticeTimer = setTimeout( () => this.set( { notice: null } ), 4000 );
     }
 
+    /**
+     * While a call is on, leaving the page asks first: a reload, a closed tab or a link to another site would drop the
+     * user from it. The browser asks in its own words, and only once the user has clicked or typed on the page.
+     */
+    private readonly stay = ( event: BeforeUnloadEvent ) => {
+        event.preventDefault();
+        event.returnValue = true;   // as browsers before preventDefault() asked
+    };
+
     private set( change: Partial<CallsView> ): void {
         const view = { ...this.view, ...change };
+        if ( ( view.showing === null ) !== ( this.view.showing === null ) && typeof window !== 'undefined' ) {
+            if ( view.showing ) window.addEventListener( 'beforeunload', this.stay );
+            else window.removeEventListener( 'beforeunload', this.stay );
+        }
         const spot = this.spotOf( view.showing );
         // A chat's spot shows its chat beside the call as the call comes in, and then as the user leaves it.
         view.chat = spot?.chat ? ( spot.element === this.view.spot && view.chat !== null ? view.chat : true ) : null;

@@ -7,11 +7,13 @@
  * the two differ, so a change to the protocol is made in both.
  */
 export { EasyStreamClient, cameraCodec, canShareScreen, personOf } from './client.js';
-export type { CameraCodec, ConnectionHealth, DeviceChoice, Devices, EasyStreamOptions, EasyStreamState, FloatingReaction, GrantSource, MediaPhase, MediaStats, Tally, Tile, VideoChoice } from './client.js';
+export type { CameraCodec, ConnectionHealth, DeviceChoice, Devices, EasyStreamOptions, EasyStreamState, FloatingReaction, GrantSource, MediaPhase, MediaStats, Tally, TestState, Tile, VideoChoice } from './client.js';
+export { TEST_CHANNEL, TEST_REGISTRY, TestFeed, openerTest, type TestMedia } from './test.js';
 export { pageMedia, type Media } from './media.js';
 export { choosableLayers, chosenLayer } from './playback.js';
+export { cleanDelay } from './viewer-delay.js';
 export type {
-    AudioIn, AudioOut, LayerOut, LayerQuality, MediaServer, PictureLayer, PlaybackEvent, PlaybackEventKind, PlaybackSession, PlaybackStats, SendingStats, SendLimit,
+    AudioIn, AudioOut, ChunksIn, LayerOut, LayerQuality, MediaServer, PictureIn, PictureLayer, PlaybackEvent, PlaybackEventKind, PlaybackSession, PlaybackStats, SendingStats, SendLimit, SoundIn,
     TransportIn, TransportOut, VideoIn, VideoOut
 } from './playback-types.js';
 export { avatarIn, expiresAt, issuerOf } from './grant.js';

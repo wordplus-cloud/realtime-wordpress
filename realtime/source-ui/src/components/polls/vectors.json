@@ -1,0 +1,7014 @@
+{
+  "//": "Cases every implementation of polls passes: realtime-ui (core.ts), the WordPlus SDK (PHP) and the server helpers of @wordplus/realtime. Times are unix seconds. Built by computing each output with core.ts, then read case by case.",
+  "definitions": [
+    {
+      "name": "a plain poll, anonymous by default",
+      "input": {
+        "question": "  Coming on Saturday?  ",
+        "options": [
+          "Yes",
+          "No",
+          "Maybe"
+        ]
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Coming on Saturday?",
+          "options": [
+            {
+              "id": 1,
+              "text": "Yes"
+            },
+            {
+              "id": 2,
+              "text": "No"
+            },
+            {
+              "id": 3,
+              "text": "Maybe"
+            }
+          ],
+          "multiple": false,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "options as objects, their ids replaced by positions",
+      "input": {
+        "question": "Lunch?",
+        "options": [
+          {
+            "id": 9,
+            "text": "Pizza"
+          },
+          {
+            "id": 4,
+            "text": "Sushi"
+          }
+        ],
+        "anonymous": false,
+        "multiple": true
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Lunch?",
+          "options": [
+            {
+              "id": 1,
+              "text": "Pizza"
+            },
+            {
+              "id": 2,
+              "text": "Sushi"
+            }
+          ],
+          "multiple": true,
+          "anonymous": false,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "flags as WordPress and forms send them",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B"
+        ],
+        "anonymous": "0",
+        "multiple": "1"
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Q",
+          "options": [
+            {
+              "id": 1,
+              "text": "A"
+            },
+            {
+              "id": 2,
+              "text": "B"
+            }
+          ],
+          "multiple": true,
+          "anonymous": false,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "line breaks and runs of spaces become one space",
+      "input": {
+        "question": "Line one\nline   two\t end",
+        "options": [
+          "A\r\nB",
+          "C"
+        ]
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Line one line two end",
+          "options": [
+            {
+              "id": 1,
+              "text": "A B"
+            },
+            {
+              "id": 2,
+              "text": "C"
+            }
+          ],
+          "multiple": false,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "control characters and invisible spaces go, joiners stay",
+      "input": {
+        "question": "A\u0007B​C",
+        "options": [
+          "👨‍👩‍👧",
+          "می‌خواهم"
+        ]
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "ABC",
+          "options": [
+            {
+              "id": 1,
+              "text": "👨‍👩‍👧"
+            },
+            {
+              "id": 2,
+              "text": "می‌خواهم"
+            }
+          ],
+          "multiple": false,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "a quiz: one answer, multiple turned off",
+      "input": {
+        "question": "2 + 2?",
+        "options": [
+          "3",
+          "4",
+          "5"
+        ],
+        "multiple": true,
+        "quiz": {
+          "answer": 2,
+          "explanation": " Two pairs. "
+        }
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "2 + 2?",
+          "options": [
+            {
+              "id": 1,
+              "text": "3"
+            },
+            {
+              "id": 2,
+              "text": "4"
+            },
+            {
+              "id": 3,
+              "text": "5"
+            }
+          ],
+          "multiple": false,
+          "anonymous": true,
+          "quiz": {
+            "answer": 2,
+            "explanation": "Two pairs."
+          },
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "a quiz answer given as text",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B"
+        ],
+        "quiz": {
+          "answer": "1"
+        }
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Q",
+          "options": [
+            {
+              "id": 1,
+              "text": "A"
+            },
+            {
+              "id": 2,
+              "text": "B"
+            }
+          ],
+          "multiple": false,
+          "anonymous": true,
+          "quiz": {
+            "answer": 1,
+            "explanation": ""
+          },
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "a deadline in the future",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B"
+        ],
+        "closesAt": 1800003600
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Q",
+          "options": [
+            {
+              "id": 1,
+              "text": "A"
+            },
+            {
+              "id": 2,
+              "text": "B"
+            }
+          ],
+          "multiple": false,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": 1800003600,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "no deadline as 0 or null",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B"
+        ],
+        "closesAt": 0
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Q",
+          "options": [
+            {
+              "id": 1,
+              "text": "A"
+            },
+            {
+              "id": 2,
+              "text": "B"
+            }
+          ],
+          "multiple": false,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "an empty question",
+      "input": {
+        "question": "   ",
+        "options": [
+          "A",
+          "B"
+        ]
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "question",
+            "code": "empty"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a question of 255 characters, emoji counted once",
+      "input": {
+        "question": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+        "options": [
+          "A",
+          "B"
+        ]
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+          "options": [
+            {
+              "id": 1,
+              "text": "A"
+            },
+            {
+              "id": 2,
+              "text": "B"
+            }
+          ],
+          "multiple": false,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "a question of 256 characters",
+      "input": {
+        "question": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "options": [
+          "A",
+          "B"
+        ]
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "question",
+            "code": "too_long"
+          }
+        ]
+      }
+    },
+    {
+      "name": "one option",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A"
+        ]
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "options",
+            "code": "too_few"
+          }
+        ]
+      }
+    },
+    {
+      "name": "256 options, one past the most",
+      "input": {
+        "question": "Q",
+        "options": [
+          "O1",
+          "O2",
+          "O3",
+          "O4",
+          "O5",
+          "O6",
+          "O7",
+          "O8",
+          "O9",
+          "O10",
+          "O11",
+          "O12",
+          "O13",
+          "O14",
+          "O15",
+          "O16",
+          "O17",
+          "O18",
+          "O19",
+          "O20",
+          "O21",
+          "O22",
+          "O23",
+          "O24",
+          "O25",
+          "O26",
+          "O27",
+          "O28",
+          "O29",
+          "O30",
+          "O31",
+          "O32",
+          "O33",
+          "O34",
+          "O35",
+          "O36",
+          "O37",
+          "O38",
+          "O39",
+          "O40",
+          "O41",
+          "O42",
+          "O43",
+          "O44",
+          "O45",
+          "O46",
+          "O47",
+          "O48",
+          "O49",
+          "O50",
+          "O51",
+          "O52",
+          "O53",
+          "O54",
+          "O55",
+          "O56",
+          "O57",
+          "O58",
+          "O59",
+          "O60",
+          "O61",
+          "O62",
+          "O63",
+          "O64",
+          "O65",
+          "O66",
+          "O67",
+          "O68",
+          "O69",
+          "O70",
+          "O71",
+          "O72",
+          "O73",
+          "O74",
+          "O75",
+          "O76",
+          "O77",
+          "O78",
+          "O79",
+          "O80",
+          "O81",
+          "O82",
+          "O83",
+          "O84",
+          "O85",
+          "O86",
+          "O87",
+          "O88",
+          "O89",
+          "O90",
+          "O91",
+          "O92",
+          "O93",
+          "O94",
+          "O95",
+          "O96",
+          "O97",
+          "O98",
+          "O99",
+          "O100",
+          "O101",
+          "O102",
+          "O103",
+          "O104",
+          "O105",
+          "O106",
+          "O107",
+          "O108",
+          "O109",
+          "O110",
+          "O111",
+          "O112",
+          "O113",
+          "O114",
+          "O115",
+          "O116",
+          "O117",
+          "O118",
+          "O119",
+          "O120",
+          "O121",
+          "O122",
+          "O123",
+          "O124",
+          "O125",
+          "O126",
+          "O127",
+          "O128",
+          "O129",
+          "O130",
+          "O131",
+          "O132",
+          "O133",
+          "O134",
+          "O135",
+          "O136",
+          "O137",
+          "O138",
+          "O139",
+          "O140",
+          "O141",
+          "O142",
+          "O143",
+          "O144",
+          "O145",
+          "O146",
+          "O147",
+          "O148",
+          "O149",
+          "O150",
+          "O151",
+          "O152",
+          "O153",
+          "O154",
+          "O155",
+          "O156",
+          "O157",
+          "O158",
+          "O159",
+          "O160",
+          "O161",
+          "O162",
+          "O163",
+          "O164",
+          "O165",
+          "O166",
+          "O167",
+          "O168",
+          "O169",
+          "O170",
+          "O171",
+          "O172",
+          "O173",
+          "O174",
+          "O175",
+          "O176",
+          "O177",
+          "O178",
+          "O179",
+          "O180",
+          "O181",
+          "O182",
+          "O183",
+          "O184",
+          "O185",
+          "O186",
+          "O187",
+          "O188",
+          "O189",
+          "O190",
+          "O191",
+          "O192",
+          "O193",
+          "O194",
+          "O195",
+          "O196",
+          "O197",
+          "O198",
+          "O199",
+          "O200",
+          "O201",
+          "O202",
+          "O203",
+          "O204",
+          "O205",
+          "O206",
+          "O207",
+          "O208",
+          "O209",
+          "O210",
+          "O211",
+          "O212",
+          "O213",
+          "O214",
+          "O215",
+          "O216",
+          "O217",
+          "O218",
+          "O219",
+          "O220",
+          "O221",
+          "O222",
+          "O223",
+          "O224",
+          "O225",
+          "O226",
+          "O227",
+          "O228",
+          "O229",
+          "O230",
+          "O231",
+          "O232",
+          "O233",
+          "O234",
+          "O235",
+          "O236",
+          "O237",
+          "O238",
+          "O239",
+          "O240",
+          "O241",
+          "O242",
+          "O243",
+          "O244",
+          "O245",
+          "O246",
+          "O247",
+          "O248",
+          "O249",
+          "O250",
+          "O251",
+          "O252",
+          "O253",
+          "O254",
+          "O255",
+          "O256"
+        ]
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "options",
+            "code": "too_many"
+          }
+        ]
+      }
+    },
+    {
+      "name": "255 options, the most a poll takes",
+      "input": {
+        "question": "Q",
+        "options": [
+          "O1",
+          "O2",
+          "O3",
+          "O4",
+          "O5",
+          "O6",
+          "O7",
+          "O8",
+          "O9",
+          "O10",
+          "O11",
+          "O12",
+          "O13",
+          "O14",
+          "O15",
+          "O16",
+          "O17",
+          "O18",
+          "O19",
+          "O20",
+          "O21",
+          "O22",
+          "O23",
+          "O24",
+          "O25",
+          "O26",
+          "O27",
+          "O28",
+          "O29",
+          "O30",
+          "O31",
+          "O32",
+          "O33",
+          "O34",
+          "O35",
+          "O36",
+          "O37",
+          "O38",
+          "O39",
+          "O40",
+          "O41",
+          "O42",
+          "O43",
+          "O44",
+          "O45",
+          "O46",
+          "O47",
+          "O48",
+          "O49",
+          "O50",
+          "O51",
+          "O52",
+          "O53",
+          "O54",
+          "O55",
+          "O56",
+          "O57",
+          "O58",
+          "O59",
+          "O60",
+          "O61",
+          "O62",
+          "O63",
+          "O64",
+          "O65",
+          "O66",
+          "O67",
+          "O68",
+          "O69",
+          "O70",
+          "O71",
+          "O72",
+          "O73",
+          "O74",
+          "O75",
+          "O76",
+          "O77",
+          "O78",
+          "O79",
+          "O80",
+          "O81",
+          "O82",
+          "O83",
+          "O84",
+          "O85",
+          "O86",
+          "O87",
+          "O88",
+          "O89",
+          "O90",
+          "O91",
+          "O92",
+          "O93",
+          "O94",
+          "O95",
+          "O96",
+          "O97",
+          "O98",
+          "O99",
+          "O100",
+          "O101",
+          "O102",
+          "O103",
+          "O104",
+          "O105",
+          "O106",
+          "O107",
+          "O108",
+          "O109",
+          "O110",
+          "O111",
+          "O112",
+          "O113",
+          "O114",
+          "O115",
+          "O116",
+          "O117",
+          "O118",
+          "O119",
+          "O120",
+          "O121",
+          "O122",
+          "O123",
+          "O124",
+          "O125",
+          "O126",
+          "O127",
+          "O128",
+          "O129",
+          "O130",
+          "O131",
+          "O132",
+          "O133",
+          "O134",
+          "O135",
+          "O136",
+          "O137",
+          "O138",
+          "O139",
+          "O140",
+          "O141",
+          "O142",
+          "O143",
+          "O144",
+          "O145",
+          "O146",
+          "O147",
+          "O148",
+          "O149",
+          "O150",
+          "O151",
+          "O152",
+          "O153",
+          "O154",
+          "O155",
+          "O156",
+          "O157",
+          "O158",
+          "O159",
+          "O160",
+          "O161",
+          "O162",
+          "O163",
+          "O164",
+          "O165",
+          "O166",
+          "O167",
+          "O168",
+          "O169",
+          "O170",
+          "O171",
+          "O172",
+          "O173",
+          "O174",
+          "O175",
+          "O176",
+          "O177",
+          "O178",
+          "O179",
+          "O180",
+          "O181",
+          "O182",
+          "O183",
+          "O184",
+          "O185",
+          "O186",
+          "O187",
+          "O188",
+          "O189",
+          "O190",
+          "O191",
+          "O192",
+          "O193",
+          "O194",
+          "O195",
+          "O196",
+          "O197",
+          "O198",
+          "O199",
+          "O200",
+          "O201",
+          "O202",
+          "O203",
+          "O204",
+          "O205",
+          "O206",
+          "O207",
+          "O208",
+          "O209",
+          "O210",
+          "O211",
+          "O212",
+          "O213",
+          "O214",
+          "O215",
+          "O216",
+          "O217",
+          "O218",
+          "O219",
+          "O220",
+          "O221",
+          "O222",
+          "O223",
+          "O224",
+          "O225",
+          "O226",
+          "O227",
+          "O228",
+          "O229",
+          "O230",
+          "O231",
+          "O232",
+          "O233",
+          "O234",
+          "O235",
+          "O236",
+          "O237",
+          "O238",
+          "O239",
+          "O240",
+          "O241",
+          "O242",
+          "O243",
+          "O244",
+          "O245",
+          "O246",
+          "O247",
+          "O248",
+          "O249",
+          "O250",
+          "O251",
+          "O252",
+          "O253",
+          "O254",
+          "O255"
+        ]
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Q",
+          "options": [
+            {
+              "id": 1,
+              "text": "O1"
+            },
+            {
+              "id": 2,
+              "text": "O2"
+            },
+            {
+              "id": 3,
+              "text": "O3"
+            },
+            {
+              "id": 4,
+              "text": "O4"
+            },
+            {
+              "id": 5,
+              "text": "O5"
+            },
+            {
+              "id": 6,
+              "text": "O6"
+            },
+            {
+              "id": 7,
+              "text": "O7"
+            },
+            {
+              "id": 8,
+              "text": "O8"
+            },
+            {
+              "id": 9,
+              "text": "O9"
+            },
+            {
+              "id": 10,
+              "text": "O10"
+            },
+            {
+              "id": 11,
+              "text": "O11"
+            },
+            {
+              "id": 12,
+              "text": "O12"
+            },
+            {
+              "id": 13,
+              "text": "O13"
+            },
+            {
+              "id": 14,
+              "text": "O14"
+            },
+            {
+              "id": 15,
+              "text": "O15"
+            },
+            {
+              "id": 16,
+              "text": "O16"
+            },
+            {
+              "id": 17,
+              "text": "O17"
+            },
+            {
+              "id": 18,
+              "text": "O18"
+            },
+            {
+              "id": 19,
+              "text": "O19"
+            },
+            {
+              "id": 20,
+              "text": "O20"
+            },
+            {
+              "id": 21,
+              "text": "O21"
+            },
+            {
+              "id": 22,
+              "text": "O22"
+            },
+            {
+              "id": 23,
+              "text": "O23"
+            },
+            {
+              "id": 24,
+              "text": "O24"
+            },
+            {
+              "id": 25,
+              "text": "O25"
+            },
+            {
+              "id": 26,
+              "text": "O26"
+            },
+            {
+              "id": 27,
+              "text": "O27"
+            },
+            {
+              "id": 28,
+              "text": "O28"
+            },
+            {
+              "id": 29,
+              "text": "O29"
+            },
+            {
+              "id": 30,
+              "text": "O30"
+            },
+            {
+              "id": 31,
+              "text": "O31"
+            },
+            {
+              "id": 32,
+              "text": "O32"
+            },
+            {
+              "id": 33,
+              "text": "O33"
+            },
+            {
+              "id": 34,
+              "text": "O34"
+            },
+            {
+              "id": 35,
+              "text": "O35"
+            },
+            {
+              "id": 36,
+              "text": "O36"
+            },
+            {
+              "id": 37,
+              "text": "O37"
+            },
+            {
+              "id": 38,
+              "text": "O38"
+            },
+            {
+              "id": 39,
+              "text": "O39"
+            },
+            {
+              "id": 40,
+              "text": "O40"
+            },
+            {
+              "id": 41,
+              "text": "O41"
+            },
+            {
+              "id": 42,
+              "text": "O42"
+            },
+            {
+              "id": 43,
+              "text": "O43"
+            },
+            {
+              "id": 44,
+              "text": "O44"
+            },
+            {
+              "id": 45,
+              "text": "O45"
+            },
+            {
+              "id": 46,
+              "text": "O46"
+            },
+            {
+              "id": 47,
+              "text": "O47"
+            },
+            {
+              "id": 48,
+              "text": "O48"
+            },
+            {
+              "id": 49,
+              "text": "O49"
+            },
+            {
+              "id": 50,
+              "text": "O50"
+            },
+            {
+              "id": 51,
+              "text": "O51"
+            },
+            {
+              "id": 52,
+              "text": "O52"
+            },
+            {
+              "id": 53,
+              "text": "O53"
+            },
+            {
+              "id": 54,
+              "text": "O54"
+            },
+            {
+              "id": 55,
+              "text": "O55"
+            },
+            {
+              "id": 56,
+              "text": "O56"
+            },
+            {
+              "id": 57,
+              "text": "O57"
+            },
+            {
+              "id": 58,
+              "text": "O58"
+            },
+            {
+              "id": 59,
+              "text": "O59"
+            },
+            {
+              "id": 60,
+              "text": "O60"
+            },
+            {
+              "id": 61,
+              "text": "O61"
+            },
+            {
+              "id": 62,
+              "text": "O62"
+            },
+            {
+              "id": 63,
+              "text": "O63"
+            },
+            {
+              "id": 64,
+              "text": "O64"
+            },
+            {
+              "id": 65,
+              "text": "O65"
+            },
+            {
+              "id": 66,
+              "text": "O66"
+            },
+            {
+              "id": 67,
+              "text": "O67"
+            },
+            {
+              "id": 68,
+              "text": "O68"
+            },
+            {
+              "id": 69,
+              "text": "O69"
+            },
+            {
+              "id": 70,
+              "text": "O70"
+            },
+            {
+              "id": 71,
+              "text": "O71"
+            },
+            {
+              "id": 72,
+              "text": "O72"
+            },
+            {
+              "id": 73,
+              "text": "O73"
+            },
+            {
+              "id": 74,
+              "text": "O74"
+            },
+            {
+              "id": 75,
+              "text": "O75"
+            },
+            {
+              "id": 76,
+              "text": "O76"
+            },
+            {
+              "id": 77,
+              "text": "O77"
+            },
+            {
+              "id": 78,
+              "text": "O78"
+            },
+            {
+              "id": 79,
+              "text": "O79"
+            },
+            {
+              "id": 80,
+              "text": "O80"
+            },
+            {
+              "id": 81,
+              "text": "O81"
+            },
+            {
+              "id": 82,
+              "text": "O82"
+            },
+            {
+              "id": 83,
+              "text": "O83"
+            },
+            {
+              "id": 84,
+              "text": "O84"
+            },
+            {
+              "id": 85,
+              "text": "O85"
+            },
+            {
+              "id": 86,
+              "text": "O86"
+            },
+            {
+              "id": 87,
+              "text": "O87"
+            },
+            {
+              "id": 88,
+              "text": "O88"
+            },
+            {
+              "id": 89,
+              "text": "O89"
+            },
+            {
+              "id": 90,
+              "text": "O90"
+            },
+            {
+              "id": 91,
+              "text": "O91"
+            },
+            {
+              "id": 92,
+              "text": "O92"
+            },
+            {
+              "id": 93,
+              "text": "O93"
+            },
+            {
+              "id": 94,
+              "text": "O94"
+            },
+            {
+              "id": 95,
+              "text": "O95"
+            },
+            {
+              "id": 96,
+              "text": "O96"
+            },
+            {
+              "id": 97,
+              "text": "O97"
+            },
+            {
+              "id": 98,
+              "text": "O98"
+            },
+            {
+              "id": 99,
+              "text": "O99"
+            },
+            {
+              "id": 100,
+              "text": "O100"
+            },
+            {
+              "id": 101,
+              "text": "O101"
+            },
+            {
+              "id": 102,
+              "text": "O102"
+            },
+            {
+              "id": 103,
+              "text": "O103"
+            },
+            {
+              "id": 104,
+              "text": "O104"
+            },
+            {
+              "id": 105,
+              "text": "O105"
+            },
+            {
+              "id": 106,
+              "text": "O106"
+            },
+            {
+              "id": 107,
+              "text": "O107"
+            },
+            {
+              "id": 108,
+              "text": "O108"
+            },
+            {
+              "id": 109,
+              "text": "O109"
+            },
+            {
+              "id": 110,
+              "text": "O110"
+            },
+            {
+              "id": 111,
+              "text": "O111"
+            },
+            {
+              "id": 112,
+              "text": "O112"
+            },
+            {
+              "id": 113,
+              "text": "O113"
+            },
+            {
+              "id": 114,
+              "text": "O114"
+            },
+            {
+              "id": 115,
+              "text": "O115"
+            },
+            {
+              "id": 116,
+              "text": "O116"
+            },
+            {
+              "id": 117,
+              "text": "O117"
+            },
+            {
+              "id": 118,
+              "text": "O118"
+            },
+            {
+              "id": 119,
+              "text": "O119"
+            },
+            {
+              "id": 120,
+              "text": "O120"
+            },
+            {
+              "id": 121,
+              "text": "O121"
+            },
+            {
+              "id": 122,
+              "text": "O122"
+            },
+            {
+              "id": 123,
+              "text": "O123"
+            },
+            {
+              "id": 124,
+              "text": "O124"
+            },
+            {
+              "id": 125,
+              "text": "O125"
+            },
+            {
+              "id": 126,
+              "text": "O126"
+            },
+            {
+              "id": 127,
+              "text": "O127"
+            },
+            {
+              "id": 128,
+              "text": "O128"
+            },
+            {
+              "id": 129,
+              "text": "O129"
+            },
+            {
+              "id": 130,
+              "text": "O130"
+            },
+            {
+              "id": 131,
+              "text": "O131"
+            },
+            {
+              "id": 132,
+              "text": "O132"
+            },
+            {
+              "id": 133,
+              "text": "O133"
+            },
+            {
+              "id": 134,
+              "text": "O134"
+            },
+            {
+              "id": 135,
+              "text": "O135"
+            },
+            {
+              "id": 136,
+              "text": "O136"
+            },
+            {
+              "id": 137,
+              "text": "O137"
+            },
+            {
+              "id": 138,
+              "text": "O138"
+            },
+            {
+              "id": 139,
+              "text": "O139"
+            },
+            {
+              "id": 140,
+              "text": "O140"
+            },
+            {
+              "id": 141,
+              "text": "O141"
+            },
+            {
+              "id": 142,
+              "text": "O142"
+            },
+            {
+              "id": 143,
+              "text": "O143"
+            },
+            {
+              "id": 144,
+              "text": "O144"
+            },
+            {
+              "id": 145,
+              "text": "O145"
+            },
+            {
+              "id": 146,
+              "text": "O146"
+            },
+            {
+              "id": 147,
+              "text": "O147"
+            },
+            {
+              "id": 148,
+              "text": "O148"
+            },
+            {
+              "id": 149,
+              "text": "O149"
+            },
+            {
+              "id": 150,
+              "text": "O150"
+            },
+            {
+              "id": 151,
+              "text": "O151"
+            },
+            {
+              "id": 152,
+              "text": "O152"
+            },
+            {
+              "id": 153,
+              "text": "O153"
+            },
+            {
+              "id": 154,
+              "text": "O154"
+            },
+            {
+              "id": 155,
+              "text": "O155"
+            },
+            {
+              "id": 156,
+              "text": "O156"
+            },
+            {
+              "id": 157,
+              "text": "O157"
+            },
+            {
+              "id": 158,
+              "text": "O158"
+            },
+            {
+              "id": 159,
+              "text": "O159"
+            },
+            {
+              "id": 160,
+              "text": "O160"
+            },
+            {
+              "id": 161,
+              "text": "O161"
+            },
+            {
+              "id": 162,
+              "text": "O162"
+            },
+            {
+              "id": 163,
+              "text": "O163"
+            },
+            {
+              "id": 164,
+              "text": "O164"
+            },
+            {
+              "id": 165,
+              "text": "O165"
+            },
+            {
+              "id": 166,
+              "text": "O166"
+            },
+            {
+              "id": 167,
+              "text": "O167"
+            },
+            {
+              "id": 168,
+              "text": "O168"
+            },
+            {
+              "id": 169,
+              "text": "O169"
+            },
+            {
+              "id": 170,
+              "text": "O170"
+            },
+            {
+              "id": 171,
+              "text": "O171"
+            },
+            {
+              "id": 172,
+              "text": "O172"
+            },
+            {
+              "id": 173,
+              "text": "O173"
+            },
+            {
+              "id": 174,
+              "text": "O174"
+            },
+            {
+              "id": 175,
+              "text": "O175"
+            },
+            {
+              "id": 176,
+              "text": "O176"
+            },
+            {
+              "id": 177,
+              "text": "O177"
+            },
+            {
+              "id": 178,
+              "text": "O178"
+            },
+            {
+              "id": 179,
+              "text": "O179"
+            },
+            {
+              "id": 180,
+              "text": "O180"
+            },
+            {
+              "id": 181,
+              "text": "O181"
+            },
+            {
+              "id": 182,
+              "text": "O182"
+            },
+            {
+              "id": 183,
+              "text": "O183"
+            },
+            {
+              "id": 184,
+              "text": "O184"
+            },
+            {
+              "id": 185,
+              "text": "O185"
+            },
+            {
+              "id": 186,
+              "text": "O186"
+            },
+            {
+              "id": 187,
+              "text": "O187"
+            },
+            {
+              "id": 188,
+              "text": "O188"
+            },
+            {
+              "id": 189,
+              "text": "O189"
+            },
+            {
+              "id": 190,
+              "text": "O190"
+            },
+            {
+              "id": 191,
+              "text": "O191"
+            },
+            {
+              "id": 192,
+              "text": "O192"
+            },
+            {
+              "id": 193,
+              "text": "O193"
+            },
+            {
+              "id": 194,
+              "text": "O194"
+            },
+            {
+              "id": 195,
+              "text": "O195"
+            },
+            {
+              "id": 196,
+              "text": "O196"
+            },
+            {
+              "id": 197,
+              "text": "O197"
+            },
+            {
+              "id": 198,
+              "text": "O198"
+            },
+            {
+              "id": 199,
+              "text": "O199"
+            },
+            {
+              "id": 200,
+              "text": "O200"
+            },
+            {
+              "id": 201,
+              "text": "O201"
+            },
+            {
+              "id": 202,
+              "text": "O202"
+            },
+            {
+              "id": 203,
+              "text": "O203"
+            },
+            {
+              "id": 204,
+              "text": "O204"
+            },
+            {
+              "id": 205,
+              "text": "O205"
+            },
+            {
+              "id": 206,
+              "text": "O206"
+            },
+            {
+              "id": 207,
+              "text": "O207"
+            },
+            {
+              "id": 208,
+              "text": "O208"
+            },
+            {
+              "id": 209,
+              "text": "O209"
+            },
+            {
+              "id": 210,
+              "text": "O210"
+            },
+            {
+              "id": 211,
+              "text": "O211"
+            },
+            {
+              "id": 212,
+              "text": "O212"
+            },
+            {
+              "id": 213,
+              "text": "O213"
+            },
+            {
+              "id": 214,
+              "text": "O214"
+            },
+            {
+              "id": 215,
+              "text": "O215"
+            },
+            {
+              "id": 216,
+              "text": "O216"
+            },
+            {
+              "id": 217,
+              "text": "O217"
+            },
+            {
+              "id": 218,
+              "text": "O218"
+            },
+            {
+              "id": 219,
+              "text": "O219"
+            },
+            {
+              "id": 220,
+              "text": "O220"
+            },
+            {
+              "id": 221,
+              "text": "O221"
+            },
+            {
+              "id": 222,
+              "text": "O222"
+            },
+            {
+              "id": 223,
+              "text": "O223"
+            },
+            {
+              "id": 224,
+              "text": "O224"
+            },
+            {
+              "id": 225,
+              "text": "O225"
+            },
+            {
+              "id": 226,
+              "text": "O226"
+            },
+            {
+              "id": 227,
+              "text": "O227"
+            },
+            {
+              "id": 228,
+              "text": "O228"
+            },
+            {
+              "id": 229,
+              "text": "O229"
+            },
+            {
+              "id": 230,
+              "text": "O230"
+            },
+            {
+              "id": 231,
+              "text": "O231"
+            },
+            {
+              "id": 232,
+              "text": "O232"
+            },
+            {
+              "id": 233,
+              "text": "O233"
+            },
+            {
+              "id": 234,
+              "text": "O234"
+            },
+            {
+              "id": 235,
+              "text": "O235"
+            },
+            {
+              "id": 236,
+              "text": "O236"
+            },
+            {
+              "id": 237,
+              "text": "O237"
+            },
+            {
+              "id": 238,
+              "text": "O238"
+            },
+            {
+              "id": 239,
+              "text": "O239"
+            },
+            {
+              "id": 240,
+              "text": "O240"
+            },
+            {
+              "id": 241,
+              "text": "O241"
+            },
+            {
+              "id": 242,
+              "text": "O242"
+            },
+            {
+              "id": 243,
+              "text": "O243"
+            },
+            {
+              "id": 244,
+              "text": "O244"
+            },
+            {
+              "id": 245,
+              "text": "O245"
+            },
+            {
+              "id": 246,
+              "text": "O246"
+            },
+            {
+              "id": 247,
+              "text": "O247"
+            },
+            {
+              "id": 248,
+              "text": "O248"
+            },
+            {
+              "id": 249,
+              "text": "O249"
+            },
+            {
+              "id": 250,
+              "text": "O250"
+            },
+            {
+              "id": 251,
+              "text": "O251"
+            },
+            {
+              "id": 252,
+              "text": "O252"
+            },
+            {
+              "id": 253,
+              "text": "O253"
+            },
+            {
+              "id": 254,
+              "text": "O254"
+            },
+            {
+              "id": 255,
+              "text": "O255"
+            }
+          ],
+          "multiple": false,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "no options at all",
+      "input": {
+        "question": "Q"
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "options",
+            "code": "too_few"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an empty option, a long one and a duplicate, each by position",
+      "input": {
+        "question": "Q",
+        "options": [
+          "Yes",
+          " ",
+          "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+          "YES"
+        ]
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "option",
+            "code": "empty",
+            "index": 2
+          },
+          {
+            "field": "option",
+            "code": "too_long",
+            "index": 3
+          },
+          {
+            "field": "option",
+            "code": "duplicate",
+            "index": 4
+          }
+        ]
+      }
+    },
+    {
+      "name": "a quiz answer that is no option",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B"
+        ],
+        "quiz": {
+          "answer": 3
+        }
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "quiz",
+            "code": "unknown_answer"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a quiz without an answer",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B"
+        ],
+        "quiz": {}
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "quiz",
+            "code": "unknown_answer"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a quiz on too few options reports the options alone",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A"
+        ],
+        "quiz": {
+          "answer": 1
+        }
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "options",
+            "code": "too_few"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an explanation of 201 characters",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B"
+        ],
+        "quiz": {
+          "answer": 1,
+          "explanation": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        }
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "explanation",
+            "code": "too_long"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a deadline under a minute away",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B"
+        ],
+        "closesAt": 1800000059
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "closesAt",
+            "code": "past"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a deadline over 366 days away",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B"
+        ],
+        "closesAt": 1831622401
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "closesAt",
+            "code": "too_far"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a deadline that is no number",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B"
+        ],
+        "closesAt": "tomorrow"
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "closesAt",
+            "code": "invalid"
+          }
+        ]
+      }
+    },
+    {
+      "name": "nothing at all",
+      "input": null,
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "question",
+            "code": "empty"
+          },
+          {
+            "field": "options",
+            "code": "too_few"
+          }
+        ]
+      }
+    },
+    {
+      "name": "members may add options when the creator allows it",
+      "input": {
+        "question": "Where do we meet?",
+        "options": [
+          "Office",
+          "Cafe"
+        ],
+        "addOptions": true
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Where do we meet?",
+          "options": [
+            {
+              "id": 1,
+              "text": "Office"
+            },
+            {
+              "id": 2,
+              "text": "Cafe"
+            }
+          ],
+          "multiple": false,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": true,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "results hidden until it ends",
+      "input": {
+        "question": "Who wins?",
+        "options": [
+          "Red",
+          "Blue"
+        ],
+        "hideResults": true
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Who wins?",
+          "options": [
+            {
+              "id": 1,
+              "text": "Red"
+            },
+            {
+              "id": 2,
+              "text": "Blue"
+            }
+          ],
+          "multiple": false,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": true
+        }
+      }
+    },
+    {
+      "name": "the switches read from text, as a form sends them",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B"
+        ],
+        "addOptions": "1",
+        "hideResults": "true"
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Q",
+          "options": [
+            {
+              "id": 1,
+              "text": "A"
+            },
+            {
+              "id": 2,
+              "text": "B"
+            }
+          ],
+          "multiple": false,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": true,
+          "hideResults": true
+        }
+      }
+    },
+    {
+      "name": "a quiz never takes added options, its options are the answer key",
+      "input": {
+        "question": "2 + 2?",
+        "options": [
+          "3",
+          "4"
+        ],
+        "quiz": {
+          "answer": 2
+        },
+        "addOptions": true
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "2 + 2?",
+          "options": [
+            {
+              "id": 1,
+              "text": "3"
+            },
+            {
+              "id": 2,
+              "text": "4"
+            }
+          ],
+          "multiple": false,
+          "anonymous": true,
+          "quiz": {
+            "answer": 2,
+            "explanation": ""
+          },
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "a multiple-answer poll that limits each member to two",
+      "input": {
+        "question": "Pick your two favourites",
+        "options": [
+          "Ann",
+          "Ben",
+          "Cy",
+          "Di"
+        ],
+        "multiple": true,
+        "maxPicks": 2
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Pick your two favourites",
+          "options": [
+            {
+              "id": 1,
+              "text": "Ann"
+            },
+            {
+              "id": 2,
+              "text": "Ben"
+            },
+            {
+              "id": 3,
+              "text": "Cy"
+            },
+            {
+              "id": 4,
+              "text": "Di"
+            }
+          ],
+          "multiple": true,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false,
+          "maxPicks": 2
+        }
+      }
+    },
+    {
+      "name": "a limit given as text, as a form sends it",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "multiple": "1",
+        "maxPicks": "3"
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Q",
+          "options": [
+            {
+              "id": 1,
+              "text": "A"
+            },
+            {
+              "id": 2,
+              "text": "B"
+            },
+            {
+              "id": 3,
+              "text": "C"
+            },
+            {
+              "id": 4,
+              "text": "D"
+            }
+          ],
+          "multiple": true,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false,
+          "maxPicks": 3
+        }
+      }
+    },
+    {
+      "name": "a limit every option fits under is no limit",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B",
+          "C"
+        ],
+        "multiple": true,
+        "maxPicks": 3
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Q",
+          "options": [
+            {
+              "id": 1,
+              "text": "A"
+            },
+            {
+              "id": 2,
+              "text": "B"
+            },
+            {
+              "id": 3,
+              "text": "C"
+            }
+          ],
+          "multiple": true,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "a limit as high as the options stays where members add options",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B",
+          "C"
+        ],
+        "multiple": true,
+        "addOptions": true,
+        "maxPicks": 3
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Q",
+          "options": [
+            {
+              "id": 1,
+              "text": "A"
+            },
+            {
+              "id": 2,
+              "text": "B"
+            },
+            {
+              "id": 3,
+              "text": "C"
+            }
+          ],
+          "multiple": true,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": true,
+          "hideResults": false,
+          "maxPicks": 3
+        }
+      }
+    },
+    {
+      "name": "a limit of one is refused: that is a single-choice poll",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B",
+          "C"
+        ],
+        "multiple": true,
+        "maxPicks": 1
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "maxPicks",
+            "code": "invalid"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a limit that is no number is refused",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B",
+          "C"
+        ],
+        "multiple": true,
+        "maxPicks": "two"
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "errors": [
+          {
+            "field": "maxPicks",
+            "code": "invalid"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a limit on a single-choice poll is dropped",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B",
+          "C"
+        ],
+        "multiple": false,
+        "maxPicks": 2
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Q",
+          "options": [
+            {
+              "id": 1,
+              "text": "A"
+            },
+            {
+              "id": 2,
+              "text": "B"
+            },
+            {
+              "id": 3,
+              "text": "C"
+            }
+          ],
+          "multiple": false,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "a limit on a quiz is dropped with its multiple answers",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B",
+          "C"
+        ],
+        "multiple": true,
+        "maxPicks": 2,
+        "quiz": {
+          "answer": 1
+        }
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Q",
+          "options": [
+            {
+              "id": 1,
+              "text": "A"
+            },
+            {
+              "id": 2,
+              "text": "B"
+            },
+            {
+              "id": 3,
+              "text": "C"
+            }
+          ],
+          "multiple": false,
+          "anonymous": true,
+          "quiz": {
+            "answer": 1,
+            "explanation": ""
+          },
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    },
+    {
+      "name": "no limit as 0, as a form's any number sends it",
+      "input": {
+        "question": "Q",
+        "options": [
+          "A",
+          "B",
+          "C"
+        ],
+        "multiple": true,
+        "maxPicks": 0
+      },
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "question": "Q",
+          "options": [
+            {
+              "id": 1,
+              "text": "A"
+            },
+            {
+              "id": 2,
+              "text": "B"
+            },
+            {
+              "id": 3,
+              "text": "C"
+            }
+          ],
+          "multiple": true,
+          "anonymous": true,
+          "quiz": null,
+          "closesAt": null,
+          "addOptions": false,
+          "hideResults": false
+        }
+      }
+    }
+  ],
+  "votes": [
+    {
+      "name": "a first vote",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [],
+      "user": 7,
+      "picks": [
+        2
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "votes": [
+          {
+            "user": 7,
+            "option": 2,
+            "at": 1800000000
+          }
+        ]
+      }
+    },
+    {
+      "name": "a changed vote replaces the old one",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 7,
+          "option": 1,
+          "at": 1799999940
+        },
+        {
+          "user": 8,
+          "option": 1,
+          "at": 1799999970
+        }
+      ],
+      "user": 7,
+      "picks": [
+        3
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "votes": [
+          {
+            "user": 8,
+            "option": 1,
+            "at": 1799999970
+          },
+          {
+            "user": 7,
+            "option": 3,
+            "at": 1800000000
+          }
+        ]
+      }
+    },
+    {
+      "name": "the same vote again keeps its time",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 7,
+          "option": 1,
+          "at": 1799999940
+        }
+      ],
+      "user": 7,
+      "picks": [
+        1
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "votes": [
+          {
+            "user": 7,
+            "option": 1,
+            "at": 1799999940
+          }
+        ]
+      }
+    },
+    {
+      "name": "an empty list takes the vote back",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 7,
+          "option": 1,
+          "at": 1799999940
+        },
+        {
+          "user": 8,
+          "option": 2,
+          "at": 1799999970
+        }
+      ],
+      "user": 7,
+      "picks": [],
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "votes": [
+          {
+            "user": 8,
+            "option": 2,
+            "at": 1799999970
+          }
+        ]
+      }
+    },
+    {
+      "name": "two picks where one is allowed",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [],
+      "user": 7,
+      "picks": [
+        1,
+        2
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "one_only"
+      }
+    },
+    {
+      "name": "two picks on a multiple-answer poll, duplicates dropped, in id order",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": true,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [],
+      "user": 7,
+      "picks": [
+        3,
+        1,
+        3
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "votes": [
+          {
+            "user": 7,
+            "option": 1,
+            "at": 1800000000
+          },
+          {
+            "user": 7,
+            "option": 3,
+            "at": 1800000000
+          }
+        ]
+      }
+    },
+    {
+      "name": "an id given as text",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [],
+      "user": 7,
+      "picks": [
+        "2"
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "votes": [
+          {
+            "user": 7,
+            "option": 2,
+            "at": 1800000000
+          }
+        ]
+      }
+    },
+    {
+      "name": "an option the poll does not have",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [],
+      "user": 7,
+      "picks": [
+        4
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "unknown_option"
+      }
+    },
+    {
+      "name": "picks that are not a list",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [],
+      "user": 7,
+      "picks": 2,
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "invalid"
+      }
+    },
+    {
+      "name": "a pick that is no number",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [],
+      "user": 7,
+      "picks": [
+        "yes"
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "invalid"
+      }
+    },
+    {
+      "name": "a poll ended by hand",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": 1799999990
+      },
+      "votes": [],
+      "user": 7,
+      "picks": [
+        1
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "closed"
+      }
+    },
+    {
+      "name": "a poll past its deadline",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": 1800000000,
+        "closedAt": null
+      },
+      "votes": [],
+      "user": 7,
+      "picks": [
+        1
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "closed"
+      }
+    },
+    {
+      "name": "a poll a second before its deadline",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": 1800000001,
+        "closedAt": null
+      },
+      "votes": [],
+      "user": 7,
+      "picks": [
+        1
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "votes": [
+          {
+            "user": 7,
+            "option": 1,
+            "at": 1800000000
+          }
+        ]
+      }
+    },
+    {
+      "name": "a quiz answered for the first time",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": {
+          "answer": 2,
+          "explanation": ""
+        },
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [],
+      "user": 7,
+      "picks": [
+        1
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "votes": [
+          {
+            "user": 7,
+            "option": 1,
+            "at": 1800000000
+          }
+        ]
+      }
+    },
+    {
+      "name": "a quiz answer changed",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": {
+          "answer": 2,
+          "explanation": ""
+        },
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 7,
+          "option": 1,
+          "at": 1799999995
+        }
+      ],
+      "user": 7,
+      "picks": [
+        2
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "answered"
+      }
+    },
+    {
+      "name": "a quiz answer taken back",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": {
+          "answer": 2,
+          "explanation": ""
+        },
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 7,
+          "option": 1,
+          "at": 1799999995
+        }
+      ],
+      "user": 7,
+      "picks": [],
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "answered"
+      }
+    },
+    {
+      "name": "a quiz answer sent again",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": {
+          "answer": 2,
+          "explanation": ""
+        },
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 7,
+          "option": 1,
+          "at": 1799999995
+        }
+      ],
+      "user": 7,
+      "picks": [
+        1
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "votes": [
+          {
+            "user": 7,
+            "option": 1,
+            "at": 1799999995
+          }
+        ]
+      }
+    },
+    {
+      "name": "a guest, a negative id, beside a user with the same number",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 5,
+          "option": 1,
+          "at": 1799999991
+        }
+      ],
+      "user": -5,
+      "picks": [
+        2
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "votes": [
+          {
+            "user": 5,
+            "option": 1,
+            "at": 1799999991
+          },
+          {
+            "user": -5,
+            "option": 2,
+            "at": 1800000000
+          }
+        ]
+      }
+    },
+    {
+      "name": "one user as a number and as text",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 5,
+          "option": 1,
+          "at": 1799999991
+        }
+      ],
+      "user": "5",
+      "picks": [
+        2
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "votes": [
+          {
+            "user": "5",
+            "option": 2,
+            "at": 1800000000
+          }
+        ]
+      }
+    },
+    {
+      "name": "as many picks as the limit",
+      "poll": {
+        "question": "Pick your two favourites",
+        "options": [
+          {
+            "id": 1,
+            "text": "Ann"
+          },
+          {
+            "id": 2,
+            "text": "Ben"
+          },
+          {
+            "id": 3,
+            "text": "Cy"
+          },
+          {
+            "id": 4,
+            "text": "Di"
+          }
+        ],
+        "multiple": true,
+        "anonymous": true,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "maxPicks": 2
+      },
+      "votes": [],
+      "user": 7,
+      "picks": [
+        3,
+        1
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "votes": [
+          {
+            "user": 7,
+            "option": 1,
+            "at": 1800000000
+          },
+          {
+            "user": 7,
+            "option": 3,
+            "at": 1800000000
+          }
+        ]
+      }
+    },
+    {
+      "name": "one pick past the limit",
+      "poll": {
+        "question": "Pick your two favourites",
+        "options": [
+          {
+            "id": 1,
+            "text": "Ann"
+          },
+          {
+            "id": 2,
+            "text": "Ben"
+          },
+          {
+            "id": 3,
+            "text": "Cy"
+          },
+          {
+            "id": 4,
+            "text": "Di"
+          }
+        ],
+        "multiple": true,
+        "anonymous": true,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "maxPicks": 2
+      },
+      "votes": [],
+      "user": 7,
+      "picks": [
+        1,
+        2,
+        3
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "too_many"
+      }
+    },
+    {
+      "name": "a pick sent twice counts once against the limit",
+      "poll": {
+        "question": "Pick your two favourites",
+        "options": [
+          {
+            "id": 1,
+            "text": "Ann"
+          },
+          {
+            "id": 2,
+            "text": "Ben"
+          },
+          {
+            "id": 3,
+            "text": "Cy"
+          },
+          {
+            "id": 4,
+            "text": "Di"
+          }
+        ],
+        "multiple": true,
+        "anonymous": true,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "maxPicks": 2
+      },
+      "votes": [],
+      "user": 7,
+      "picks": [
+        2,
+        2,
+        4
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "votes": [
+          {
+            "user": 7,
+            "option": 2,
+            "at": 1800000000
+          },
+          {
+            "user": 7,
+            "option": 4,
+            "at": 1800000000
+          }
+        ]
+      }
+    },
+    {
+      "name": "a changed vote within the limit replaces the old one",
+      "poll": {
+        "question": "Pick your two favourites",
+        "options": [
+          {
+            "id": 1,
+            "text": "Ann"
+          },
+          {
+            "id": 2,
+            "text": "Ben"
+          },
+          {
+            "id": 3,
+            "text": "Cy"
+          },
+          {
+            "id": 4,
+            "text": "Di"
+          }
+        ],
+        "multiple": true,
+        "anonymous": true,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "maxPicks": 2
+      },
+      "votes": [
+        {
+          "user": 7,
+          "option": 1,
+          "at": 1799999940
+        },
+        {
+          "user": 7,
+          "option": 2,
+          "at": 1799999940
+        }
+      ],
+      "user": 7,
+      "picks": [
+        3,
+        4
+      ],
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "votes": [
+          {
+            "user": 7,
+            "option": 3,
+            "at": 1800000000
+          },
+          {
+            "user": 7,
+            "option": 4,
+            "at": 1800000000
+          }
+        ]
+      }
+    }
+  ],
+  "options": [
+    {
+      "name": "the next id, with who added it",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "addOptions": true,
+        "hideResults": false
+      },
+      "user": 7,
+      "text": "Sunday",
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "id": 4,
+          "text": "Sunday",
+          "by": 7
+        }
+      }
+    },
+    {
+      "name": "cleaned as the creator's options are",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "addOptions": true,
+        "hideResults": false
+      },
+      "user": 7,
+      "text": "  Next\n  week  ",
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "id": 4,
+          "text": "Next week",
+          "by": 7
+        }
+      }
+    },
+    {
+      "name": "after an option a member added, the one after it",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          },
+          {
+            "id": 4,
+            "text": "Sunday",
+            "by": 7
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "addOptions": true,
+        "hideResults": false
+      },
+      "user": "app-user-9",
+      "text": "Monday",
+      "now": 1800000000,
+      "expect": {
+        "ok": true,
+        "value": {
+          "id": 5,
+          "text": "Monday",
+          "by": "app-user-9"
+        }
+      }
+    },
+    {
+      "name": "refused: one already there, whatever its case",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "addOptions": true,
+        "hideResults": false
+      },
+      "user": 7,
+      "text": "YES",
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "duplicate"
+      }
+    },
+    {
+      "name": "refused: empty",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "addOptions": true,
+        "hideResults": false
+      },
+      "user": 7,
+      "text": "   ",
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "empty"
+      }
+    },
+    {
+      "name": "refused: not text",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "addOptions": true,
+        "hideResults": false
+      },
+      "user": 7,
+      "text": 42,
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "empty"
+      }
+    },
+    {
+      "name": "refused: too long",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "addOptions": true,
+        "hideResults": false
+      },
+      "user": 7,
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "too_long"
+      }
+    },
+    {
+      "name": "refused: no room past the most",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Option 1"
+          },
+          {
+            "id": 2,
+            "text": "Option 2"
+          },
+          {
+            "id": 3,
+            "text": "Option 3"
+          },
+          {
+            "id": 4,
+            "text": "Option 4"
+          },
+          {
+            "id": 5,
+            "text": "Option 5"
+          },
+          {
+            "id": 6,
+            "text": "Option 6"
+          },
+          {
+            "id": 7,
+            "text": "Option 7"
+          },
+          {
+            "id": 8,
+            "text": "Option 8"
+          },
+          {
+            "id": 9,
+            "text": "Option 9"
+          },
+          {
+            "id": 10,
+            "text": "Option 10"
+          },
+          {
+            "id": 11,
+            "text": "Option 11"
+          },
+          {
+            "id": 12,
+            "text": "Option 12"
+          },
+          {
+            "id": 13,
+            "text": "Option 13"
+          },
+          {
+            "id": 14,
+            "text": "Option 14"
+          },
+          {
+            "id": 15,
+            "text": "Option 15"
+          },
+          {
+            "id": 16,
+            "text": "Option 16"
+          },
+          {
+            "id": 17,
+            "text": "Option 17"
+          },
+          {
+            "id": 18,
+            "text": "Option 18"
+          },
+          {
+            "id": 19,
+            "text": "Option 19"
+          },
+          {
+            "id": 20,
+            "text": "Option 20"
+          },
+          {
+            "id": 21,
+            "text": "Option 21"
+          },
+          {
+            "id": 22,
+            "text": "Option 22"
+          },
+          {
+            "id": 23,
+            "text": "Option 23"
+          },
+          {
+            "id": 24,
+            "text": "Option 24"
+          },
+          {
+            "id": 25,
+            "text": "Option 25"
+          },
+          {
+            "id": 26,
+            "text": "Option 26"
+          },
+          {
+            "id": 27,
+            "text": "Option 27"
+          },
+          {
+            "id": 28,
+            "text": "Option 28"
+          },
+          {
+            "id": 29,
+            "text": "Option 29"
+          },
+          {
+            "id": 30,
+            "text": "Option 30"
+          },
+          {
+            "id": 31,
+            "text": "Option 31"
+          },
+          {
+            "id": 32,
+            "text": "Option 32"
+          },
+          {
+            "id": 33,
+            "text": "Option 33"
+          },
+          {
+            "id": 34,
+            "text": "Option 34"
+          },
+          {
+            "id": 35,
+            "text": "Option 35"
+          },
+          {
+            "id": 36,
+            "text": "Option 36"
+          },
+          {
+            "id": 37,
+            "text": "Option 37"
+          },
+          {
+            "id": 38,
+            "text": "Option 38"
+          },
+          {
+            "id": 39,
+            "text": "Option 39"
+          },
+          {
+            "id": 40,
+            "text": "Option 40"
+          },
+          {
+            "id": 41,
+            "text": "Option 41"
+          },
+          {
+            "id": 42,
+            "text": "Option 42"
+          },
+          {
+            "id": 43,
+            "text": "Option 43"
+          },
+          {
+            "id": 44,
+            "text": "Option 44"
+          },
+          {
+            "id": 45,
+            "text": "Option 45"
+          },
+          {
+            "id": 46,
+            "text": "Option 46"
+          },
+          {
+            "id": 47,
+            "text": "Option 47"
+          },
+          {
+            "id": 48,
+            "text": "Option 48"
+          },
+          {
+            "id": 49,
+            "text": "Option 49"
+          },
+          {
+            "id": 50,
+            "text": "Option 50"
+          },
+          {
+            "id": 51,
+            "text": "Option 51"
+          },
+          {
+            "id": 52,
+            "text": "Option 52"
+          },
+          {
+            "id": 53,
+            "text": "Option 53"
+          },
+          {
+            "id": 54,
+            "text": "Option 54"
+          },
+          {
+            "id": 55,
+            "text": "Option 55"
+          },
+          {
+            "id": 56,
+            "text": "Option 56"
+          },
+          {
+            "id": 57,
+            "text": "Option 57"
+          },
+          {
+            "id": 58,
+            "text": "Option 58"
+          },
+          {
+            "id": 59,
+            "text": "Option 59"
+          },
+          {
+            "id": 60,
+            "text": "Option 60"
+          },
+          {
+            "id": 61,
+            "text": "Option 61"
+          },
+          {
+            "id": 62,
+            "text": "Option 62"
+          },
+          {
+            "id": 63,
+            "text": "Option 63"
+          },
+          {
+            "id": 64,
+            "text": "Option 64"
+          },
+          {
+            "id": 65,
+            "text": "Option 65"
+          },
+          {
+            "id": 66,
+            "text": "Option 66"
+          },
+          {
+            "id": 67,
+            "text": "Option 67"
+          },
+          {
+            "id": 68,
+            "text": "Option 68"
+          },
+          {
+            "id": 69,
+            "text": "Option 69"
+          },
+          {
+            "id": 70,
+            "text": "Option 70"
+          },
+          {
+            "id": 71,
+            "text": "Option 71"
+          },
+          {
+            "id": 72,
+            "text": "Option 72"
+          },
+          {
+            "id": 73,
+            "text": "Option 73"
+          },
+          {
+            "id": 74,
+            "text": "Option 74"
+          },
+          {
+            "id": 75,
+            "text": "Option 75"
+          },
+          {
+            "id": 76,
+            "text": "Option 76"
+          },
+          {
+            "id": 77,
+            "text": "Option 77"
+          },
+          {
+            "id": 78,
+            "text": "Option 78"
+          },
+          {
+            "id": 79,
+            "text": "Option 79"
+          },
+          {
+            "id": 80,
+            "text": "Option 80"
+          },
+          {
+            "id": 81,
+            "text": "Option 81"
+          },
+          {
+            "id": 82,
+            "text": "Option 82"
+          },
+          {
+            "id": 83,
+            "text": "Option 83"
+          },
+          {
+            "id": 84,
+            "text": "Option 84"
+          },
+          {
+            "id": 85,
+            "text": "Option 85"
+          },
+          {
+            "id": 86,
+            "text": "Option 86"
+          },
+          {
+            "id": 87,
+            "text": "Option 87"
+          },
+          {
+            "id": 88,
+            "text": "Option 88"
+          },
+          {
+            "id": 89,
+            "text": "Option 89"
+          },
+          {
+            "id": 90,
+            "text": "Option 90"
+          },
+          {
+            "id": 91,
+            "text": "Option 91"
+          },
+          {
+            "id": 92,
+            "text": "Option 92"
+          },
+          {
+            "id": 93,
+            "text": "Option 93"
+          },
+          {
+            "id": 94,
+            "text": "Option 94"
+          },
+          {
+            "id": 95,
+            "text": "Option 95"
+          },
+          {
+            "id": 96,
+            "text": "Option 96"
+          },
+          {
+            "id": 97,
+            "text": "Option 97"
+          },
+          {
+            "id": 98,
+            "text": "Option 98"
+          },
+          {
+            "id": 99,
+            "text": "Option 99"
+          },
+          {
+            "id": 100,
+            "text": "Option 100"
+          },
+          {
+            "id": 101,
+            "text": "Option 101"
+          },
+          {
+            "id": 102,
+            "text": "Option 102"
+          },
+          {
+            "id": 103,
+            "text": "Option 103"
+          },
+          {
+            "id": 104,
+            "text": "Option 104"
+          },
+          {
+            "id": 105,
+            "text": "Option 105"
+          },
+          {
+            "id": 106,
+            "text": "Option 106"
+          },
+          {
+            "id": 107,
+            "text": "Option 107"
+          },
+          {
+            "id": 108,
+            "text": "Option 108"
+          },
+          {
+            "id": 109,
+            "text": "Option 109"
+          },
+          {
+            "id": 110,
+            "text": "Option 110"
+          },
+          {
+            "id": 111,
+            "text": "Option 111"
+          },
+          {
+            "id": 112,
+            "text": "Option 112"
+          },
+          {
+            "id": 113,
+            "text": "Option 113"
+          },
+          {
+            "id": 114,
+            "text": "Option 114"
+          },
+          {
+            "id": 115,
+            "text": "Option 115"
+          },
+          {
+            "id": 116,
+            "text": "Option 116"
+          },
+          {
+            "id": 117,
+            "text": "Option 117"
+          },
+          {
+            "id": 118,
+            "text": "Option 118"
+          },
+          {
+            "id": 119,
+            "text": "Option 119"
+          },
+          {
+            "id": 120,
+            "text": "Option 120"
+          },
+          {
+            "id": 121,
+            "text": "Option 121"
+          },
+          {
+            "id": 122,
+            "text": "Option 122"
+          },
+          {
+            "id": 123,
+            "text": "Option 123"
+          },
+          {
+            "id": 124,
+            "text": "Option 124"
+          },
+          {
+            "id": 125,
+            "text": "Option 125"
+          },
+          {
+            "id": 126,
+            "text": "Option 126"
+          },
+          {
+            "id": 127,
+            "text": "Option 127"
+          },
+          {
+            "id": 128,
+            "text": "Option 128"
+          },
+          {
+            "id": 129,
+            "text": "Option 129"
+          },
+          {
+            "id": 130,
+            "text": "Option 130"
+          },
+          {
+            "id": 131,
+            "text": "Option 131"
+          },
+          {
+            "id": 132,
+            "text": "Option 132"
+          },
+          {
+            "id": 133,
+            "text": "Option 133"
+          },
+          {
+            "id": 134,
+            "text": "Option 134"
+          },
+          {
+            "id": 135,
+            "text": "Option 135"
+          },
+          {
+            "id": 136,
+            "text": "Option 136"
+          },
+          {
+            "id": 137,
+            "text": "Option 137"
+          },
+          {
+            "id": 138,
+            "text": "Option 138"
+          },
+          {
+            "id": 139,
+            "text": "Option 139"
+          },
+          {
+            "id": 140,
+            "text": "Option 140"
+          },
+          {
+            "id": 141,
+            "text": "Option 141"
+          },
+          {
+            "id": 142,
+            "text": "Option 142"
+          },
+          {
+            "id": 143,
+            "text": "Option 143"
+          },
+          {
+            "id": 144,
+            "text": "Option 144"
+          },
+          {
+            "id": 145,
+            "text": "Option 145"
+          },
+          {
+            "id": 146,
+            "text": "Option 146"
+          },
+          {
+            "id": 147,
+            "text": "Option 147"
+          },
+          {
+            "id": 148,
+            "text": "Option 148"
+          },
+          {
+            "id": 149,
+            "text": "Option 149"
+          },
+          {
+            "id": 150,
+            "text": "Option 150"
+          },
+          {
+            "id": 151,
+            "text": "Option 151"
+          },
+          {
+            "id": 152,
+            "text": "Option 152"
+          },
+          {
+            "id": 153,
+            "text": "Option 153"
+          },
+          {
+            "id": 154,
+            "text": "Option 154"
+          },
+          {
+            "id": 155,
+            "text": "Option 155"
+          },
+          {
+            "id": 156,
+            "text": "Option 156"
+          },
+          {
+            "id": 157,
+            "text": "Option 157"
+          },
+          {
+            "id": 158,
+            "text": "Option 158"
+          },
+          {
+            "id": 159,
+            "text": "Option 159"
+          },
+          {
+            "id": 160,
+            "text": "Option 160"
+          },
+          {
+            "id": 161,
+            "text": "Option 161"
+          },
+          {
+            "id": 162,
+            "text": "Option 162"
+          },
+          {
+            "id": 163,
+            "text": "Option 163"
+          },
+          {
+            "id": 164,
+            "text": "Option 164"
+          },
+          {
+            "id": 165,
+            "text": "Option 165"
+          },
+          {
+            "id": 166,
+            "text": "Option 166"
+          },
+          {
+            "id": 167,
+            "text": "Option 167"
+          },
+          {
+            "id": 168,
+            "text": "Option 168"
+          },
+          {
+            "id": 169,
+            "text": "Option 169"
+          },
+          {
+            "id": 170,
+            "text": "Option 170"
+          },
+          {
+            "id": 171,
+            "text": "Option 171"
+          },
+          {
+            "id": 172,
+            "text": "Option 172"
+          },
+          {
+            "id": 173,
+            "text": "Option 173"
+          },
+          {
+            "id": 174,
+            "text": "Option 174"
+          },
+          {
+            "id": 175,
+            "text": "Option 175"
+          },
+          {
+            "id": 176,
+            "text": "Option 176"
+          },
+          {
+            "id": 177,
+            "text": "Option 177"
+          },
+          {
+            "id": 178,
+            "text": "Option 178"
+          },
+          {
+            "id": 179,
+            "text": "Option 179"
+          },
+          {
+            "id": 180,
+            "text": "Option 180"
+          },
+          {
+            "id": 181,
+            "text": "Option 181"
+          },
+          {
+            "id": 182,
+            "text": "Option 182"
+          },
+          {
+            "id": 183,
+            "text": "Option 183"
+          },
+          {
+            "id": 184,
+            "text": "Option 184"
+          },
+          {
+            "id": 185,
+            "text": "Option 185"
+          },
+          {
+            "id": 186,
+            "text": "Option 186"
+          },
+          {
+            "id": 187,
+            "text": "Option 187"
+          },
+          {
+            "id": 188,
+            "text": "Option 188"
+          },
+          {
+            "id": 189,
+            "text": "Option 189"
+          },
+          {
+            "id": 190,
+            "text": "Option 190"
+          },
+          {
+            "id": 191,
+            "text": "Option 191"
+          },
+          {
+            "id": 192,
+            "text": "Option 192"
+          },
+          {
+            "id": 193,
+            "text": "Option 193"
+          },
+          {
+            "id": 194,
+            "text": "Option 194"
+          },
+          {
+            "id": 195,
+            "text": "Option 195"
+          },
+          {
+            "id": 196,
+            "text": "Option 196"
+          },
+          {
+            "id": 197,
+            "text": "Option 197"
+          },
+          {
+            "id": 198,
+            "text": "Option 198"
+          },
+          {
+            "id": 199,
+            "text": "Option 199"
+          },
+          {
+            "id": 200,
+            "text": "Option 200"
+          },
+          {
+            "id": 201,
+            "text": "Option 201"
+          },
+          {
+            "id": 202,
+            "text": "Option 202"
+          },
+          {
+            "id": 203,
+            "text": "Option 203"
+          },
+          {
+            "id": 204,
+            "text": "Option 204"
+          },
+          {
+            "id": 205,
+            "text": "Option 205"
+          },
+          {
+            "id": 206,
+            "text": "Option 206"
+          },
+          {
+            "id": 207,
+            "text": "Option 207"
+          },
+          {
+            "id": 208,
+            "text": "Option 208"
+          },
+          {
+            "id": 209,
+            "text": "Option 209"
+          },
+          {
+            "id": 210,
+            "text": "Option 210"
+          },
+          {
+            "id": 211,
+            "text": "Option 211"
+          },
+          {
+            "id": 212,
+            "text": "Option 212"
+          },
+          {
+            "id": 213,
+            "text": "Option 213"
+          },
+          {
+            "id": 214,
+            "text": "Option 214"
+          },
+          {
+            "id": 215,
+            "text": "Option 215"
+          },
+          {
+            "id": 216,
+            "text": "Option 216"
+          },
+          {
+            "id": 217,
+            "text": "Option 217"
+          },
+          {
+            "id": 218,
+            "text": "Option 218"
+          },
+          {
+            "id": 219,
+            "text": "Option 219"
+          },
+          {
+            "id": 220,
+            "text": "Option 220"
+          },
+          {
+            "id": 221,
+            "text": "Option 221"
+          },
+          {
+            "id": 222,
+            "text": "Option 222"
+          },
+          {
+            "id": 223,
+            "text": "Option 223"
+          },
+          {
+            "id": 224,
+            "text": "Option 224"
+          },
+          {
+            "id": 225,
+            "text": "Option 225"
+          },
+          {
+            "id": 226,
+            "text": "Option 226"
+          },
+          {
+            "id": 227,
+            "text": "Option 227"
+          },
+          {
+            "id": 228,
+            "text": "Option 228"
+          },
+          {
+            "id": 229,
+            "text": "Option 229"
+          },
+          {
+            "id": 230,
+            "text": "Option 230"
+          },
+          {
+            "id": 231,
+            "text": "Option 231"
+          },
+          {
+            "id": 232,
+            "text": "Option 232"
+          },
+          {
+            "id": 233,
+            "text": "Option 233"
+          },
+          {
+            "id": 234,
+            "text": "Option 234"
+          },
+          {
+            "id": 235,
+            "text": "Option 235"
+          },
+          {
+            "id": 236,
+            "text": "Option 236"
+          },
+          {
+            "id": 237,
+            "text": "Option 237"
+          },
+          {
+            "id": 238,
+            "text": "Option 238"
+          },
+          {
+            "id": 239,
+            "text": "Option 239"
+          },
+          {
+            "id": 240,
+            "text": "Option 240"
+          },
+          {
+            "id": 241,
+            "text": "Option 241"
+          },
+          {
+            "id": 242,
+            "text": "Option 242"
+          },
+          {
+            "id": 243,
+            "text": "Option 243"
+          },
+          {
+            "id": 244,
+            "text": "Option 244"
+          },
+          {
+            "id": 245,
+            "text": "Option 245"
+          },
+          {
+            "id": 246,
+            "text": "Option 246"
+          },
+          {
+            "id": 247,
+            "text": "Option 247"
+          },
+          {
+            "id": 248,
+            "text": "Option 248"
+          },
+          {
+            "id": 249,
+            "text": "Option 249"
+          },
+          {
+            "id": 250,
+            "text": "Option 250"
+          },
+          {
+            "id": 251,
+            "text": "Option 251"
+          },
+          {
+            "id": 252,
+            "text": "Option 252"
+          },
+          {
+            "id": 253,
+            "text": "Option 253"
+          },
+          {
+            "id": 254,
+            "text": "Option 254"
+          },
+          {
+            "id": 255,
+            "text": "Option 255"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "addOptions": true,
+        "hideResults": false
+      },
+      "user": 7,
+      "text": "Thirteen",
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "too_many"
+      }
+    },
+    {
+      "name": "refused: the creator did not allow it",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "addOptions": false,
+        "hideResults": false
+      },
+      "user": 7,
+      "text": "Sunday",
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "not_allowed"
+      }
+    },
+    {
+      "name": "refused: a quiz",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": {
+          "answer": 1,
+          "explanation": ""
+        },
+        "closesAt": null,
+        "closedAt": null,
+        "addOptions": true,
+        "hideResults": false
+      },
+      "user": 7,
+      "text": "Sunday",
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "not_allowed"
+      }
+    },
+    {
+      "name": "refused: ended by hand",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": 1799999990,
+        "addOptions": true,
+        "hideResults": false
+      },
+      "user": 7,
+      "text": "Sunday",
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "closed"
+      }
+    },
+    {
+      "name": "refused: past its deadline",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": 1800000000,
+        "closedAt": null,
+        "addOptions": true,
+        "hideResults": false
+      },
+      "user": 7,
+      "text": "Sunday",
+      "now": 1800000000,
+      "expect": {
+        "ok": false,
+        "error": "closed"
+      }
+    }
+  ],
+  "states": [
+    {
+      "name": "a public poll with its latest three voters on each option, newest first",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 1,
+          "option": 1,
+          "at": 1799999950
+        },
+        {
+          "user": 2,
+          "option": 1,
+          "at": 1799999960
+        },
+        {
+          "user": 3,
+          "option": 2,
+          "at": 1799999970
+        },
+        {
+          "user": 4,
+          "option": 1,
+          "at": 1799999980
+        },
+        {
+          "user": 5,
+          "option": 1,
+          "at": 1799999990
+        },
+        {
+          "user": 6,
+          "option": 3,
+          "at": 1799999995
+        }
+      ],
+      "now": 1800000000,
+      "expect": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": false,
+        "closesAt": null,
+        "closedAt": null,
+        "closed": false,
+        "addOptions": false,
+        "hidden": false,
+        "counts": {
+          "1": 4,
+          "2": 1,
+          "3": 1
+        },
+        "voters": 6,
+        "recent": {
+          "1": [
+            5,
+            4,
+            2
+          ],
+          "2": [
+            3
+          ],
+          "3": [
+            6
+          ]
+        }
+      }
+    },
+    {
+      "name": "an anonymous poll: counts, no voters",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": true,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 1,
+          "option": 1,
+          "at": 1799999950
+        },
+        {
+          "user": 2,
+          "option": 1,
+          "at": 1799999960
+        },
+        {
+          "user": 3,
+          "option": 2,
+          "at": 1799999970
+        },
+        {
+          "user": 4,
+          "option": 1,
+          "at": 1799999980
+        },
+        {
+          "user": 5,
+          "option": 1,
+          "at": 1799999990
+        },
+        {
+          "user": 6,
+          "option": 3,
+          "at": 1799999995
+        }
+      ],
+      "now": 1800000000,
+      "expect": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": true,
+        "quiz": false,
+        "closesAt": null,
+        "closedAt": null,
+        "closed": false,
+        "addOptions": false,
+        "hidden": false,
+        "counts": {
+          "1": 4,
+          "2": 1,
+          "3": 1
+        },
+        "voters": 6
+      }
+    },
+    {
+      "name": "no votes yet",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [],
+      "now": 1800000000,
+      "expect": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": false,
+        "closesAt": null,
+        "closedAt": null,
+        "closed": false,
+        "addOptions": false,
+        "hidden": false,
+        "counts": {
+          "1": 0,
+          "2": 0,
+          "3": 0
+        },
+        "voters": 0,
+        "recent": {
+          "1": [],
+          "2": [],
+          "3": []
+        }
+      }
+    },
+    {
+      "name": "a multiple-answer poll counts people once and picks each",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": true,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 1,
+          "option": 1,
+          "at": 1799999991
+        },
+        {
+          "user": 1,
+          "option": 2,
+          "at": 1799999991
+        },
+        {
+          "user": 2,
+          "option": 2,
+          "at": 1799999995
+        }
+      ],
+      "now": 1800000000,
+      "expect": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": true,
+        "anonymous": false,
+        "quiz": false,
+        "closesAt": null,
+        "closedAt": null,
+        "closed": false,
+        "addOptions": false,
+        "hidden": false,
+        "counts": {
+          "1": 1,
+          "2": 2,
+          "3": 0
+        },
+        "voters": 2,
+        "recent": {
+          "1": [
+            1
+          ],
+          "2": [
+            2,
+            1
+          ],
+          "3": []
+        }
+      }
+    },
+    {
+      "name": "two votes in one second: the later in the list first",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 1,
+          "option": 1,
+          "at": 1799999995
+        },
+        {
+          "user": 2,
+          "option": 1,
+          "at": 1799999995
+        }
+      ],
+      "now": 1800000000,
+      "expect": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": false,
+        "closesAt": null,
+        "closedAt": null,
+        "closed": false,
+        "addOptions": false,
+        "hidden": false,
+        "counts": {
+          "1": 2,
+          "2": 0,
+          "3": 0
+        },
+        "voters": 2,
+        "recent": {
+          "1": [
+            2,
+            1
+          ],
+          "2": [],
+          "3": []
+        }
+      }
+    },
+    {
+      "name": "votes for an option the poll lost are not counted",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 1,
+          "option": 9,
+          "at": 1799999995
+        },
+        {
+          "user": 2,
+          "option": 1,
+          "at": 1799999996
+        }
+      ],
+      "now": 1800000000,
+      "expect": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": false,
+        "closesAt": null,
+        "closedAt": null,
+        "closed": false,
+        "addOptions": false,
+        "hidden": false,
+        "counts": {
+          "1": 1,
+          "2": 0,
+          "3": 0
+        },
+        "voters": 1,
+        "recent": {
+          "1": [
+            2
+          ],
+          "2": [],
+          "3": []
+        }
+      }
+    },
+    {
+      "name": "an open quiz keeps its answer",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": {
+          "answer": 2,
+          "explanation": "Because."
+        },
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 1,
+          "option": 2,
+          "at": 1799999995
+        }
+      ],
+      "now": 1800000000,
+      "expect": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": true,
+        "closesAt": null,
+        "closedAt": null,
+        "closed": false,
+        "addOptions": false,
+        "hidden": false,
+        "counts": {
+          "1": 0,
+          "2": 1,
+          "3": 0
+        },
+        "voters": 1,
+        "recent": {
+          "1": [],
+          "2": [
+            1
+          ],
+          "3": []
+        }
+      }
+    },
+    {
+      "name": "a quiz ended by hand shows its answer",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": {
+          "answer": 2,
+          "explanation": "Because."
+        },
+        "closesAt": null,
+        "closedAt": 1799999999
+      },
+      "votes": [
+        {
+          "user": 1,
+          "option": 2,
+          "at": 1799999995
+        }
+      ],
+      "now": 1800000000,
+      "expect": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": true,
+        "closesAt": null,
+        "closedAt": 1799999999,
+        "closed": true,
+        "addOptions": false,
+        "hidden": false,
+        "counts": {
+          "1": 0,
+          "2": 1,
+          "3": 0
+        },
+        "voters": 1,
+        "recent": {
+          "1": [],
+          "2": [
+            1
+          ],
+          "3": []
+        },
+        "answer": 2,
+        "explanation": "Because."
+      }
+    },
+    {
+      "name": "a quiz past its deadline shows its answer",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": {
+          "answer": 2,
+          "explanation": ""
+        },
+        "closesAt": 1799999999,
+        "closedAt": null
+      },
+      "votes": [],
+      "now": 1800000000,
+      "expect": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": true,
+        "closesAt": 1799999999,
+        "closedAt": null,
+        "closed": true,
+        "addOptions": false,
+        "hidden": false,
+        "counts": {
+          "1": 0,
+          "2": 0,
+          "3": 0
+        },
+        "voters": 0,
+        "recent": {
+          "1": [],
+          "2": [],
+          "3": []
+        },
+        "answer": 2,
+        "explanation": ""
+      }
+    },
+    {
+      "name": "a deadline not reached",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": 1800000060,
+        "closedAt": null
+      },
+      "votes": [],
+      "now": 1800000000,
+      "expect": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": false,
+        "closesAt": 1800000060,
+        "closedAt": null,
+        "closed": false,
+        "addOptions": false,
+        "hidden": false,
+        "counts": {
+          "1": 0,
+          "2": 0,
+          "3": 0
+        },
+        "voters": 0,
+        "recent": {
+          "1": [],
+          "2": [],
+          "3": []
+        }
+      }
+    },
+    {
+      "name": "hidden results while open: no counts, no faces, the people who voted still count",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "addOptions": true,
+        "hideResults": true
+      },
+      "votes": [
+        {
+          "user": 1,
+          "option": 1,
+          "at": 1799999970
+        },
+        {
+          "user": 2,
+          "option": 2,
+          "at": 1799999980
+        },
+        {
+          "user": 3,
+          "option": 1,
+          "at": 1799999990
+        }
+      ],
+      "now": 1800000000,
+      "expect": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": false,
+        "closesAt": null,
+        "closedAt": null,
+        "closed": false,
+        "addOptions": true,
+        "hidden": true,
+        "counts": {
+          "1": 0,
+          "2": 0,
+          "3": 0
+        },
+        "voters": 3
+      }
+    },
+    {
+      "name": "hidden results once it ended: every count and face",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": 1799999995,
+        "addOptions": true,
+        "hideResults": true
+      },
+      "votes": [
+        {
+          "user": 1,
+          "option": 1,
+          "at": 1799999970
+        },
+        {
+          "user": 2,
+          "option": 2,
+          "at": 1799999980
+        },
+        {
+          "user": 3,
+          "option": 1,
+          "at": 1799999990
+        }
+      ],
+      "now": 1800000000,
+      "expect": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": false,
+        "closesAt": null,
+        "closedAt": 1799999995,
+        "closed": true,
+        "addOptions": true,
+        "hidden": false,
+        "counts": {
+          "1": 2,
+          "2": 1,
+          "3": 0
+        },
+        "voters": 3,
+        "recent": {
+          "1": [
+            3,
+            1
+          ],
+          "2": [
+            2
+          ],
+          "3": []
+        }
+      }
+    },
+    {
+      "name": "hidden results past the deadline count as ended",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": true,
+        "quiz": null,
+        "closesAt": 1799999999,
+        "closedAt": null,
+        "addOptions": true,
+        "hideResults": true
+      },
+      "votes": [
+        {
+          "user": 1,
+          "option": 1,
+          "at": 1799999970
+        },
+        {
+          "user": 2,
+          "option": 2,
+          "at": 1799999980
+        },
+        {
+          "user": 3,
+          "option": 1,
+          "at": 1799999990
+        }
+      ],
+      "now": 1800000000,
+      "expect": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": true,
+        "quiz": false,
+        "closesAt": 1799999999,
+        "closedAt": null,
+        "closed": true,
+        "addOptions": true,
+        "hidden": false,
+        "counts": {
+          "1": 2,
+          "2": 1,
+          "3": 0
+        },
+        "voters": 3
+      }
+    },
+    {
+      "name": "an option a member added carries who added it",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          },
+          {
+            "id": 4,
+            "text": "Sunday",
+            "by": 9
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "addOptions": true,
+        "hideResults": false
+      },
+      "votes": [
+        {
+          "user": 1,
+          "option": 1,
+          "at": 1799999970
+        },
+        {
+          "user": 2,
+          "option": 2,
+          "at": 1799999980
+        },
+        {
+          "user": 3,
+          "option": 1,
+          "at": 1799999990
+        },
+        {
+          "user": 9,
+          "option": 4,
+          "at": 1799999995
+        }
+      ],
+      "now": 1800000000,
+      "expect": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          },
+          {
+            "id": 4,
+            "text": "Sunday",
+            "by": 9
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": false,
+        "closesAt": null,
+        "closedAt": null,
+        "closed": false,
+        "addOptions": true,
+        "hidden": false,
+        "counts": {
+          "1": 2,
+          "2": 1,
+          "3": 0,
+          "4": 1
+        },
+        "voters": 4,
+        "recent": {
+          "1": [
+            3,
+            1
+          ],
+          "2": [
+            2
+          ],
+          "3": [],
+          "4": [
+            9
+          ]
+        }
+      }
+    },
+    {
+      "name": "a quiz never offers adding options, whatever its record says",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": {
+          "answer": 1,
+          "explanation": ""
+        },
+        "closesAt": null,
+        "closedAt": null,
+        "addOptions": true,
+        "hideResults": false
+      },
+      "votes": [],
+      "now": 1800000000,
+      "expect": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": true,
+        "closesAt": null,
+        "closedAt": null,
+        "closed": false,
+        "addOptions": false,
+        "hidden": false,
+        "counts": {
+          "1": 0,
+          "2": 0,
+          "3": 0
+        },
+        "voters": 0,
+        "recent": {
+          "1": [],
+          "2": [],
+          "3": []
+        }
+      }
+    },
+    {
+      "name": "a limit on the picks is in the state",
+      "poll": {
+        "question": "Pick your two favourites",
+        "options": [
+          {
+            "id": 1,
+            "text": "Ann"
+          },
+          {
+            "id": 2,
+            "text": "Ben"
+          },
+          {
+            "id": 3,
+            "text": "Cy"
+          },
+          {
+            "id": 4,
+            "text": "Di"
+          }
+        ],
+        "multiple": true,
+        "anonymous": true,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "maxPicks": 2
+      },
+      "votes": [
+        {
+          "user": 7,
+          "option": 1,
+          "at": 1799999940
+        },
+        {
+          "user": 7,
+          "option": 3,
+          "at": 1799999940
+        },
+        {
+          "user": 8,
+          "option": 3,
+          "at": 1799999950
+        }
+      ],
+      "now": 1800000000,
+      "expect": {
+        "question": "Pick your two favourites",
+        "options": [
+          {
+            "id": 1,
+            "text": "Ann"
+          },
+          {
+            "id": 2,
+            "text": "Ben"
+          },
+          {
+            "id": 3,
+            "text": "Cy"
+          },
+          {
+            "id": 4,
+            "text": "Di"
+          }
+        ],
+        "multiple": true,
+        "anonymous": true,
+        "quiz": false,
+        "closesAt": null,
+        "closedAt": null,
+        "closed": false,
+        "addOptions": false,
+        "hidden": false,
+        "counts": {
+          "1": 1,
+          "2": 0,
+          "3": 2,
+          "4": 0
+        },
+        "voters": 2,
+        "maxPicks": 2
+      }
+    },
+    {
+      "name": "a single-choice record that says a limit shows none",
+      "poll": {
+        "question": "Pick your two favourites",
+        "options": [
+          {
+            "id": 1,
+            "text": "Ann"
+          },
+          {
+            "id": 2,
+            "text": "Ben"
+          },
+          {
+            "id": 3,
+            "text": "Cy"
+          },
+          {
+            "id": 4,
+            "text": "Di"
+          }
+        ],
+        "multiple": false,
+        "anonymous": true,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null,
+        "maxPicks": 2
+      },
+      "votes": [],
+      "now": 1800000000,
+      "expect": {
+        "question": "Pick your two favourites",
+        "options": [
+          {
+            "id": 1,
+            "text": "Ann"
+          },
+          {
+            "id": 2,
+            "text": "Ben"
+          },
+          {
+            "id": 3,
+            "text": "Cy"
+          },
+          {
+            "id": 4,
+            "text": "Di"
+          }
+        ],
+        "multiple": false,
+        "anonymous": true,
+        "quiz": false,
+        "closesAt": null,
+        "closedAt": null,
+        "closed": false,
+        "addOptions": false,
+        "hidden": false,
+        "counts": {
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0
+        },
+        "voters": 0
+      }
+    }
+  ],
+  "members": [
+    {
+      "name": "picks in id order",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": true,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 7,
+          "option": 3,
+          "at": 1799999991
+        },
+        {
+          "user": 8,
+          "option": 1,
+          "at": 1799999992
+        },
+        {
+          "user": 7,
+          "option": 1,
+          "at": 1799999995
+        }
+      ],
+      "user": 7,
+      "expect": {
+        "votes": [
+          1,
+          3
+        ]
+      }
+    },
+    {
+      "name": "no vote",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": null,
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 8,
+          "option": 1,
+          "at": 1799999992
+        }
+      ],
+      "user": 7,
+      "expect": {
+        "votes": []
+      }
+    },
+    {
+      "name": "a quiz answered: the answer and why",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": {
+          "answer": 2,
+          "explanation": "Because."
+        },
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 7,
+          "option": 1,
+          "at": 1799999995
+        }
+      ],
+      "user": 7,
+      "expect": {
+        "votes": [
+          1
+        ],
+        "answer": 2,
+        "explanation": "Because."
+      }
+    },
+    {
+      "name": "a quiz not answered: nothing of the answer",
+      "poll": {
+        "question": "Coming on Saturday?",
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "multiple": false,
+        "anonymous": false,
+        "quiz": {
+          "answer": 2,
+          "explanation": "Because."
+        },
+        "closesAt": null,
+        "closedAt": null
+      },
+      "votes": [
+        {
+          "user": 8,
+          "option": 2,
+          "at": 1799999995
+        }
+      ],
+      "user": 7,
+      "expect": {
+        "votes": []
+      }
+    }
+  ],
+  "winners": [
+    {
+      "name": "none before anyone voted",
+      "state": {
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "counts": {
+          "1": 0,
+          "2": 0,
+          "3": 0
+        },
+        "voters": 0,
+        "hidden": false
+      },
+      "expect": []
+    },
+    {
+      "name": "the one with the most picks",
+      "state": {
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "counts": {
+          "1": 2,
+          "2": 1,
+          "3": 0
+        },
+        "voters": 3,
+        "hidden": false
+      },
+      "expect": [
+        1
+      ]
+    },
+    {
+      "name": "a tie, in id order",
+      "state": {
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "counts": {
+          "1": 0,
+          "2": 2,
+          "3": 2
+        },
+        "voters": 4,
+        "hidden": false
+      },
+      "expect": [
+        2,
+        3
+      ]
+    },
+    {
+      "name": "none while the counts are hidden",
+      "state": {
+        "options": [
+          {
+            "id": 1,
+            "text": "Yes"
+          },
+          {
+            "id": 2,
+            "text": "No"
+          },
+          {
+            "id": 3,
+            "text": "Maybe"
+          }
+        ],
+        "counts": {
+          "1": 0,
+          "2": 0,
+          "3": 0
+        },
+        "voters": 3,
+        "hidden": true
+      },
+      "expect": []
+    }
+  ],
+  "percentages": [
+    {
+      "name": "one vote each of three: 34, 33, 33",
+      "state": {
+        "options": [
+          {
+            "id": 1,
+            "text": "A"
+          },
+          {
+            "id": 2,
+            "text": "B"
+          },
+          {
+            "id": 3,
+            "text": "C"
+          }
+        ],
+        "counts": {
+          "1": 1,
+          "2": 1,
+          "3": 1
+        },
+        "voters": 3,
+        "multiple": false
+      },
+      "expect": {
+        "1": 34,
+        "2": 33,
+        "3": 33
+      }
+    },
+    {
+      "name": "two of three and one",
+      "state": {
+        "options": [
+          {
+            "id": 1,
+            "text": "A"
+          },
+          {
+            "id": 2,
+            "text": "B"
+          },
+          {
+            "id": 3,
+            "text": "C"
+          }
+        ],
+        "counts": {
+          "1": 2,
+          "2": 1,
+          "3": 0
+        },
+        "voters": 3,
+        "multiple": false
+      },
+      "expect": {
+        "1": 67,
+        "2": 33,
+        "3": 0
+      }
+    },
+    {
+      "name": "no votes",
+      "state": {
+        "options": [
+          {
+            "id": 1,
+            "text": "A"
+          },
+          {
+            "id": 2,
+            "text": "B"
+          },
+          {
+            "id": 3,
+            "text": "C"
+          }
+        ],
+        "counts": {
+          "1": 0,
+          "2": 0,
+          "3": 0
+        },
+        "voters": 0,
+        "multiple": false
+      },
+      "expect": {
+        "1": 0,
+        "2": 0,
+        "3": 0
+      }
+    },
+    {
+      "name": "all for one",
+      "state": {
+        "options": [
+          {
+            "id": 1,
+            "text": "A"
+          },
+          {
+            "id": 2,
+            "text": "B"
+          },
+          {
+            "id": 3,
+            "text": "C"
+          }
+        ],
+        "counts": {
+          "1": 0,
+          "2": 5,
+          "3": 0
+        },
+        "voters": 5,
+        "multiple": false
+      },
+      "expect": {
+        "1": 0,
+        "2": 100,
+        "3": 0
+      }
+    },
+    {
+      "name": "seven ways, one each: the first two get the spare points",
+      "state": {
+        "options": [
+          {
+            "id": 1,
+            "text": "A"
+          },
+          {
+            "id": 2,
+            "text": "B"
+          },
+          {
+            "id": 3,
+            "text": "C"
+          },
+          {
+            "id": 4,
+            "text": "D"
+          },
+          {
+            "id": 5,
+            "text": "E"
+          },
+          {
+            "id": 6,
+            "text": "F"
+          },
+          {
+            "id": 7,
+            "text": "G"
+          }
+        ],
+        "counts": {
+          "1": 1,
+          "2": 1,
+          "3": 1,
+          "4": 1,
+          "5": 1,
+          "6": 1,
+          "7": 1
+        },
+        "voters": 7,
+        "multiple": false
+      },
+      "expect": {
+        "1": 15,
+        "2": 15,
+        "3": 14,
+        "4": 14,
+        "5": 14,
+        "6": 14,
+        "7": 14
+      }
+    },
+    {
+      "name": "multiple answers: of the people, past 100 in all",
+      "state": {
+        "options": [
+          {
+            "id": 1,
+            "text": "A"
+          },
+          {
+            "id": 2,
+            "text": "B"
+          },
+          {
+            "id": 3,
+            "text": "C"
+          }
+        ],
+        "counts": {
+          "1": 2,
+          "2": 2,
+          "3": 1
+        },
+        "voters": 3,
+        "multiple": true
+      },
+      "expect": {
+        "1": 67,
+        "2": 67,
+        "3": 33
+      }
+    }
+  ],
+  "labels": [
+    {
+      "question": "Coming on Saturday?",
+      "expect": "📊 Coming on Saturday?"
+    }
+  ]
+}

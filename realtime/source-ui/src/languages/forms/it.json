@@ -1,0 +1,82 @@
+{
+  "Form error\u0004A file did not go up, add it again": "Un file non è stato caricato, aggiungilo di nuovo",
+  "Form error\u0004Add at most %d file": [
+    "Aggiungi al massimo %d file",
+    "Aggiungi al massimo %d file"
+  ],
+  "Form error\u0004Check the address of the website": "Controlla il link del sito web",
+  "Form error\u0004Check the address, it does not look like an email": "Controlla questo indirizzo, non sembra una email",
+  "Form error\u0004Check the number, with its country code if it is not local": "Controlla il numero, con il prefisso del paese se non è locale",
+  "Form error\u0004Check the postcode": "Controlla il codice postale",
+  "Form error\u0004Choose a day": "Scegli un giorno",
+  "Form error\u0004Choose a number on the scale": "Scegli un numero sulla scala",
+  "Form error\u0004Choose a rating": "Scegli una valutazione",
+  "Form error\u0004Choose a time": "Scegli un orario",
+  "Form error\u0004Choose at least %d answer": [
+    "Scegli almeno %d risposta",
+    "Scegli almeno %d risposte"
+  ],
+  "Form error\u0004Choose at most %d answer": [
+    "Scegli al massimo %d risposta",
+    "Scegli al massimo %d risposte"
+  ],
+  "Form error\u0004Choose one of the answers": "Scegli una delle risposte",
+  "Form error\u0004Use letters only": "Usa solo lettere",
+  "Form error\u0004Use numbers only": "Usa solo numeri",
+  "Form error\u0004Write a number": "Scrivi un numero",
+  "Form error\u0004Write at least %d character": [
+    "Scrivi almeno %d carattere",
+    "Scrivi almeno %d caratteri"
+  ],
+  "Form error\u0004Write at most %d character": [
+    "Scrivi al massimo %d carattere",
+    "Scrivi al massimo %d caratteri"
+  ],
+  "Form error: a box to agree to, not ticked\u0004Agree to send": "Accetta per inviare",
+  "Form error: a choice, none picked\u0004Choose an answer": "Scegli una risposta",
+  "Form error: a field left empty\u0004Fill this in": "Compila questo campo",
+  "Form error: a field of files, none added\u0004Add a file": "Aggiungi un file",
+  "Form error: a number over the highest\u0004The highest is %s": "Il massimo è %s",
+  "Form error: a number under the lowest\u0004The lowest is %s": "Il minimo è %s",
+  "Form error: an answer not in the shape asked\u0004Check how this is written": "Controlla come è scritto",
+  "Form error: any other\u0004Check this answer": "Controlla questa risposta",
+  "Form errors: a box to agree to, in the summary\u0004Agreement": "Consenso",
+  "Form errors: their summary\u0004%d answer needs a look before sending": [
+    "%d risposta da controllare prima di inviare",
+    "%d risposte da controllare prima di inviare"
+  ],
+  "Form field of a country\u0004Choose a country": "Scegli un paese",
+  "Form field of a name\u0004First name": "Nome",
+  "Form field of a name\u0004Last name": "Cognome",
+  "Form field of a rating\u0004%1$d star of %2$d": [
+    "%1$d stella su %2$d",
+    "%1$d stelle su %2$d"
+  ],
+  "Form field of an address\u0004City": "Città",
+  "Form field of an address\u0004Country": "Paese",
+  "Form field of an address\u0004County": "Contea",
+  "Form field of an address\u0004Postal code": "Codice postale",
+  "Form field of an address\u0004Postcode": "CAP",
+  "Form field of an address\u0004Province": "Provincia",
+  "Form field of an address\u0004Region": "Regione",
+  "Form field of an address\u0004State": "Stato",
+  "Form field of an address\u0004Street and number": "Via e numero civico",
+  "Form field of an address\u0004ZIP code": "Codice postale",
+  "Form field of many answers\u0004Search the answers": "Cerca tra le risposte",
+  "Form field of many answers: how many are ticked\u0004%d chosen": [
+    "%d scelta",
+    "%d scelte"
+  ],
+  "Form field of many answers: the search found none\u0004No answers match": "Nessuna risposta corrisponde",
+  "Form field: the answer Other of a choice, with a line to type\u0004Other": "Altro",
+  "Form field: the first line of a dropdown\u0004Choose one": "Scegli",
+  "Form field: the line of the answer Other\u0004Other, in your words": "Altro, con parole tue",
+  "Form field: the line of the answer Other, before anything is typed\u0004Your answer": "La tua risposta",
+  "Form steps\u0004Last step": "Ultimo passo",
+  "Form steps\u0004Step %1$d of %2$d": "Passo %1$d di %2$d",
+  "Form steps: the name of the next page\u0004Next: %s": "Poi: %s",
+  "Form: after sending\u0004Thank you, we have your answers": "Grazie, abbiamo ricevuto le tue risposte",
+  "Form: the button that sends it\u0004Send": "Invia",
+  "Form: the button to the next page\u0004Next": "Avanti",
+  "Form: the button to the page before\u0004Back": "Indietro"
+}

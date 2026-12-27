@@ -1,6 +1,15 @@
 import {RemoteMediaTrack} from "./remote-track.js";
-import {answerOrder, applyCodecPreferences, chooseSendFamily, familyOf, fastDirection, negotiatedCodec, offerOrder} from "./codecs.js";
-import {CodecCaps, CodecDirection, IceServer, P2PConnection, P2PCounters, P2PQuality, P2PSource, P2PStats, PeerPulse, PulseBody, SignalBody, VIEW_STEPS, ViewHint} from "./types.js";
+import {answerOrder, applyCodecPreferences, applyRedPreferences, chooseSendFamily, familyOf, fastDirection, negotiatedCodec, offerOrder, sendCapabilities} from "./codecs.js";
+import {MIC_BACK_AT, MIC_CEILING, MIC_SQUEEZED_BELOW, MicCeiling, type VoiceSample} from "./mic-ceiling.js";
+import {PictureSize, framesAsked, pictureSuffers, shrinkFor, type PictureFlow} from "./picture-size.js";
+import {CallHold, receiveHoldOff, soundHold} from "./receive-hold.js";
+import {CodecCaps, CodecDirection, IceServer, P2PConnection, P2PCounters, P2PQuality, P2PSource, P2PStats, PeerPulse, PulseBody, RelayLimits, SignalBody, VIEW_STEPS, ViewHint} from "./types.js";
+import {QualityWatch, type QualityHealth, type QualityMode, type QualityReading, type QualityScope} from "./quality.js";
+import {selectedPair} from "./pair.js";
+import {UploadJam, jamReading} from "./upload-jam.js";
+import {UPLOAD_MOST_KBPS, UPLOAD_WIDE_BPS} from "./room-publish.js";
+import {canMarkUpload, heldAgain, withUploadMost} from "./upload-most.js";
+import {fromFirefox, inItsRole} from "./restart-offer.js";
 
 // How a direct path that has died is left, and how fast.
 //
@@ -30,22 +39,57 @@ import {CodecCaps, CodecDirection, IceServer, P2PConnection, P2PCounters, P2PQua
 // ten seconds on one side put a call in the room for good.
 //
 // None of it runs while a restart could not be negotiated: this side's
-// socket down, or the relay having said the other side's is. A deadline that
-// runs out then proves nothing about the path, so escalation waits, for up to
-// SIGNALING_HOLD_MAX, and starts over with a fresh budget once both sides can
-// be reached. A connection that has carried media for HEALTHY_RESET since its
-// last trouble has its restarts back, so every incident in a long call gets
-// the whole trial.
+// socket down or answering nothing, or the relay having said the other
+// side's is gone. A deadline that runs out then proves nothing about the
+// path, so escalation waits, for up to SIGNALING_HOLD_MAX, and starts over
+// with a fresh budget once both sides can be reached — at most
+// HOLD_REFRESHES times until the connection has been healthy again, so a
+// socket that keeps stalling and coming back cannot hold a dead call out of
+// the room for ever. A connection that has carried media for HEALTHY_RESET
+// since its last trouble has its restarts back, so every incident in a long
+// call gets the whole trial.
+//
+// After a first connection both sides see the same trouble at about the same
+// moment, and the impolite one restarts first. The polite one waits
+// POLITE_RESTART_DELAY, and twice its own latest round trip to the relay on
+// top (POLITE_RESTART_MAX in all), for that restart to arrive: the other
+// side asks the relay for fresh credentials first, up to two seconds, and
+// its offer then crosses two sockets. It waited a second and a half, so on a
+// slow socket the two restarted into each other and the polite side spent an
+// attempt of its two on an offer it then rolled back (a call of
+// 31 Oct 2026, the caller's socket about a second each way).
 const MAX_RESTARTS = 2;
+// Refused answers rolled back and restarted over before an answer applies
+// again (`recoverRefusedAnswer`).
+const ANSWER_RECOVERIES = 2;
+// A restart whose negotiation has not begun this long after `restartIce()`,
+// with nothing in the way, is offered by the peer itself: until it is, every
+// offer from the other side counts as a collision (`restartPending`).
+const RESTART_PENDING_MAX = 2000;
 const RESTART_DEADLINE = 8000;
 const DISCONNECT_GRACE = 1000;
-const POLITE_RESTART_DELAY = 1500;
+const POLITE_RESTART_DELAY = 3000;
+const POLITE_RESTART_MAX = 6000;
+const POLITE_UNREACHABLE_DELAY = 1500;
 const HEALTHY_RESET = 30000;
 const SIGNALING_HOLD_MAX = 60000;
+const HOLD_REFRESHES = 2;
 const RENEW_POLITE_DELAY = 10000;
 const STATS_INTERVAL = 2000;
-const CAMERA_MAX_BITRATE = 4_000_000;
-const MICROPHONE_MAX_BITRATE = 64_000;
+// How many stats passes in a row have to find the upload wide
+// (UPLOAD_WIDE_BPS) before a shared screen has it tried further.
+const UPLOAD_WIDE_PASSES = 3;
+// A camera's ceiling at full size. On a direct path nothing between the two
+// browsers is ours, so the ceiling sits well above what a camera needs and
+// the bandwidth estimate the two sides keep between them decides. Through a
+// relay every bit is our TURN server's traffic, so there it stays at 4 Mbps;
+// so it does until the first candidate pair is known. Leaving the ceiling out
+// would be no "unlimited": libwebrtc then holds a camera to 2.5 Mbps above
+// 960×540 and 2 Mbps at or below, which is what a refused write left two H.265
+// senders on for whole calls (7 Nov 2026, 0 loss, estimates of 3.6 and 5.5
+// Mbps).
+const CAMERA_DIRECT_MAX_BITRATE = 10_000_000;
+const CAMERA_RELAY_MAX_BITRATE = 4_000_000;
 const SCREEN_AUDIO_MAX_BITRATE = 128_000;
 const PRIVATE_HOLD = 2000;
 const STALL_TIMEOUT = 4000;
@@ -104,8 +148,37 @@ const REFRESH_HOLD = 500;
 // CONNECT_DEADLINE — both of them run out — is given up for the room. It was
 // fourteen seconds, which left a relay allocation over TCP on 443 through a
 // slow network six to come up in.
+//
+// Both clocks start once this side holds both descriptions, the offer and
+// the answer, not when the peer is made: before that ICE has nothing to
+// check, and a wait says nothing about the path. They used to start at the
+// peer's birth. On a call whose caller got the relay's messages five seconds
+// late (ppl.travel, 30 Oct 2026), the callee's eight seconds ran out a second
+// and a half after its answer went, before the caller had even read it, and
+// it restarted the checks the caller was about to begin; the two sides then
+// restarted over each other until the call went to the room, empty, as its
+// people hung up. A negotiation that never completes is given
+// NEGOTIATE_DEADLINE from the peer's birth before the room, and once the
+// other side has spoken, NEGOTIATE_IDLE from the last word it said, up to
+// NEGOTIATE_MAX from the birth: a side that is still at work on the call is
+// a slow one, not a gone one. A callee gave up at twenty-four seconds on a
+// caller whose page and socket had stalled for sixteen just after it spoke,
+// and whose offer arrived nine seconds after the call had gone to the room
+// (a call of 31 Oct 2026).
+//
+// Before a first connection only the impolite side restarts, over the relay
+// alone. The polite one keeps every candidate and answers, each of the other
+// side's restarts watched as its attempt as it arrives: two sides whose
+// clocks start a slow trip apart can't take turns by waiting.
 const CONNECT_RELAY_AT = 8000;
 const CONNECT_DEADLINE = CONNECT_RELAY_AT + MAX_RESTARTS * RESTART_DEADLINE + 2000;
+const NEGOTIATE_DEADLINE = CONNECT_DEADLINE;
+const NEGOTIATE_IDLE = NEGOTIATE_DEADLINE;
+const NEGOTIATE_MAX = 2 * NEGOTIATE_DEADLINE;
+// An attempt's deadline also counts from its own answer, so a restart over a
+// slow path gets its whole RESTART_DEADLINE of checks; an answer that has
+// not come by RESTART_DEADLINE + ANSWER_WAIT is the attempt failed.
+const ANSWER_WAIT = 8000;
 
 // When a negotiated codec is declared dead, and how fast.
 //
@@ -208,6 +281,21 @@ const SCREEN_DEFAULT_HEIGHT = 1080;
 const SCREEN_SMALL_HEIGHT = 360;
 const SCREEN_SMALL_FRAMERATE = 5;
 const SCREEN_FRAMERATE = 30;
+// Last resort for a moving screen which can't send its large frames.
+const SCREEN_SQUEEZED_HEIGHT = 270;
+// A 450 kbps upload losing 2% still read 330–365 kbps while the
+// large screen stalled. Require encoder or queue pressure as well.
+const SCREEN_SQUEEZED_BELOW = MIC_SQUEEZED_BELOW;
+const SCREEN_QUEUED_S = 0.2;
+// An upload that settles between the two marks never reaches the one that
+// lets the screen back at once, and one bad reading left its text unreadable
+// for the rest of the share. After this long without trouble the full size is
+// tried; a try that fails soon doubles the wait for the next.
+const SCREEN_RETRY_MS = 60_000;
+const SCREEN_RETRY_MAX_MS = 300_000;
+const SCREEN_RELAPSE_MS = 30_000;
+const SCREEN_START_WINDOW = 10_000;
+const SCREEN_PREVIEW_BELOW = 600_000;
 const SCREEN_CEILINGS: Array<{ height: number; maxBitrate: number }> = [
     { height: 540, maxBitrate: 4_000_000 },
     { height: 720, maxBitrate: 6_000_000 },
@@ -239,15 +327,17 @@ function trackHeight( track: MediaStreamTrack | null ): number {
     return DEFAULT_TRACK_HEIGHT;
 }
 
-function cameraShape( wanted: number | undefined, track: MediaStreamTrack | null ): EncodingShape {
+// `ceiling`: the full size's, CAMERA_DIRECT_MAX_BITRATE on a direct path and
+// CAMERA_RELAY_MAX_BITRATE through a relay. The rungs sit under both.
+function cameraShape( wanted: number | undefined, track: MediaStreamTrack | null, ceiling: number ): EncodingShape {
     if( wanted === 0 ){
-        return { active: false, maxBitrate: CAMERA_MAX_BITRATE, scale: 1, maxFramerate: null };
+        return { active: false, maxBitrate: ceiling, scale: 1, maxFramerate: null };
     }
 
     const rung = typeof wanted === 'number' && wanted < FULL_HEIGHT ? CAMERA_RUNGS.find( ( item ) => item.height >= wanted ) : undefined;
 
     if( ! rung ){
-        return { active: true, maxBitrate: CAMERA_MAX_BITRATE, scale: 1, maxFramerate: null };
+        return { active: true, maxBitrate: ceiling, scale: 1, maxFramerate: null };
     }
 
     return {
@@ -256,6 +346,12 @@ function cameraShape( wanted: number | undefined, track: MediaStreamTrack | null
         scale: Math.max( 1, trackHeight( track ) / rung.height ),
         maxFramerate: rung.maxFramerate
     };
+}
+
+// A negotiated codec as `refusedCodecs` keeps it: one family can be listed
+// several times with different parameters.
+function codecKey( codec: { mimeType: string; sdpFmtpLine?: string } ): string {
+    return codec.mimeType.toLowerCase() + ' ' + ( codec.sdpFmtpLine ?? '' );
 }
 
 // `fast`: both ends run the chosen codec smoothly at 60 frames, so the
@@ -279,7 +375,7 @@ function screenShape( wanted: number | undefined, track: MediaStreamTrack | null
 }
 
 function audioCeiling( source: P2PSource ): number {
-    return source === 'screen_share_audio' ? SCREEN_AUDIO_MAX_BITRATE : MICROPHONE_MAX_BITRATE;
+    return source === 'screen_share_audio' ? SCREEN_AUDIO_MAX_BITRATE : MIC_CEILING;
 }
 
 // Screen audio is music or a video's sound as often as speech, and Opus
@@ -388,6 +484,14 @@ function parseCandidate( candidate: RTCIceCandidateInit ): ParsedCandidate | nul
     return { type, address, isPrivate };
 }
 
+// A description's ICE username fragment (the first section's: the call is
+// bundled), which an ICE restart changes.
+function iceUfrag( sdp: string ): string | null {
+    const match = /^a=ice-ufrag:(\S+)/m.exec( sdp );
+
+    return match ? match[1] : null;
+}
+
 // WebKit refuses a TURN URL that carries a transport query ("Invalid TURN
 // URL query string"). The forms the server hands out say nothing the scheme
 // does not: turn: is UDP unless told otherwise and turns: is always TCP
@@ -441,8 +545,13 @@ export interface PeerOptions {
     onTrack: ( source: P2PSource, track: RemoteMediaTrack | null ) => void;
     onConnection: ( state: P2PConnection ) => void;
     onStats: ( stats: P2PStats ) => void;
+    // Whether the line this side sends on is jammed (upload-jam.ts), as it
+    // begins and as it clears.
+    onUploadJam?: ( jammed: boolean ) => void;
     onFailed: ( reason: string ) => void;
     refreshIceServers: () => Promise<IceServer[]>;
+    // The latest round trips to the relay and back, the longest, in ms.
+    signalRoundTrip?: () => number;
     onPlaybackBlocked: ( element: HTMLMediaElement ) => void;
     onViewChange: () => void;
     onCodecBroken: ( family: string, direction: CodecDirection ) => void;
@@ -485,6 +594,10 @@ interface OutboundVideo {
     // Null where the report left it out, which is not always zero.
     target: number | null;
     family: string | null;
+    // The shorter side of what is encoded, 0 not known, and how long its
+    // packets have waited before they went out, all of them together, seconds.
+    lines: number;
+    waited: number | null;
 }
 
 // Frames decoded of frames assembled, packets, and the keyframe and
@@ -537,9 +650,28 @@ export class P2PPeer {
     private signalChain: Promise<void> = Promise.resolve();
     private makingOffer = false;
     private ignoreOffer = false;
+    // From this side's `restartIce()` until the offer it calls for is being
+    // made (`requestIceRestart`): an offer from the other side meanwhile is a
+    // collision, because the answer to it would carry the new credentials.
+    private restartPending = false;
+    private restartPendingAt = 0;
+    // A restart's offer to Firefox, sent and not yet applied here: that is
+    // done as its answer arrives (restart-offer.ts). The browser calls itself
+    // stable meanwhile, so `offerOut` is what says an offer is out.
+    private waitingOffer: RTCSessionDescriptionInit | null = null;
+    private offersPlain = false;
+    // Read off each description as it arrives: Chrome's `remoteDescription`
+    // is written anew and no longer says who made it.
+    private towardsFirefox = false;
+    // Refused answers rolled back and restarted over since the last answer
+    // that applied (`recoverRefusedAnswer`).
+    private answerRecoveries = 0;
     private restartCount = 0;
     private restartsTotal = 0;
     private restartTimer: number | null = null;
+    // What a polite wait for the other side's restart does when it ends, so a
+    // restart that arrives in it can end it early (endRestartWait).
+    private restartTimerRun: ( () => void ) | null = null;
     private restartDeadline: number | null = null;
     private statsTimer: number | null = null;
     private previousInbound = new Map<string, { lost: number; received: number }>();
@@ -577,9 +709,21 @@ export class P2PPeer {
     // can be reached again: while it is, a side that is still out of reach
     // escalates as though nothing held it.
     private holdSpent = false;
+    // How many times a release has given the restarts back since the
+    // connection was last healthy (HOLD_REFRESHES), and when the last was.
+    private holdRefreshes = 0;
+    private lastReleaseAt = 0;
+    // When the other side last said anything, of any kind.
+    private peerHeardAt = 0;
     private readonly connectStartedAt = Date.now();
+    // When this side first held both descriptions (the connect clocks start
+    // then), and when it last did, which an attempt's deadline counts from.
+    private negotiatedAt = 0;
+    private stableAt = 0;
     private restarting = false;
     private lastOfferAt = 0;
+    // When the other side last offered new ICE credentials: a restart of its.
+    private lastRestartOfferAt = 0;
     // The polite side is on the relay alone for an attempt and owes the
     // call's own policy back once it is over (liftRelayOnly).
     private relayOnlyOwed = false;
@@ -587,9 +731,37 @@ export class P2PPeer {
     private failed = false;
     private readonly refreshWatch = new Map<P2PSource, RefreshWatch>();
     private lastOutbound = new Map<P2PSource, OutboundVideo>();
+    private lastOutboundAt = 0;
+    // The most frames a second the camera may send: null no limit, 0 paused.
+    private cameraRate: number | null = null;
+    private smallShare = false;
+    private sharePreviewAt: number | null = null;
+    private shareClearAt: number | null = null;
+    // Since when a small screen has gone out without trouble, how long that
+    // has to last for a try at its full size, and when it last got it back.
+    private shareFitsAt: number | null = null;
+    private shareRetryWait = SCREEN_RETRY_MS;
+    private shareLiftedAt: number | null = null;
+    // How much smaller than its capture it is sent, whoever asked for that.
+    private cameraScale = 1;
+    private readonly micCeiling = new MicCeiling();
+    private readonly pictureSize = new PictureSize();
+    // How much smaller the camera is sent for it, and the size it was then.
+    private pictureShrink = 1;
+    private pictureShrunkFrom = 0;
+    // Audio senders whose shape the browser refused (applyAudioShape).
+    private readonly audioShapeRefused = new Set<P2PSource>();
+    // Even the final lift can be refused, with no later size change to try it again.
+    private readonly videoShapeRefused = new Map<P2PSource, { at: number, wait: number }>();
     // Which of the other side's video sources a picture is expected from:
     // announced on, and not paused by a wish of this side's own.
     private expectedVideo = new Set<P2PSource>();
+    // How long what arrives is held before it plays (receive-hold.ts): the
+    // ladder, the pictures' hold last applied (-1 before any), and each
+    // expected picture stream's counts at the last look.
+    private readonly receiveHold = new CallHold();
+    private holdApplied = -1;
+    private readonly holdSeen = new Map<string, { freezes: number; frozenMs: number; lost: number; nacks: number; decoded: number }>();
     // Decoded-frame progress per expected source, and whether the sender has
     // already been asked for a fresh picture in the current silence.
     private readonly videoProgress = new Map<P2PSource, { frames: number; since: number; refreshed: boolean; receivedAtAsk?: number; packetsAtAsk?: number }>();
@@ -613,8 +785,32 @@ export class P2PPeer {
     private readonly starvedNotedAt = new Map<string, number>();
     private peerCaps: CodecCaps | null = null;
     private ownCaps: CodecCaps;
+    // How the call is going here, from the stats passes this peer makes
+    // anyway (quality.ts), and which of the other side's pictures are shown
+    // and sounds are on.
+    private readonly quality = new QualityWatch();
+    private readonly uploadJam = new UploadJam();
+    private shownVideo = new Set<P2PSource>();
+    private expectedAudio = new Set<P2PSource>();
     connection: P2PConnection = 'connecting';
     stats: P2PStats = { bytesSent: 0, bytesReceived: 0, rtt: null, packetLoss: 0, quality: 'unknown', candidatePair: null, restarts: 0, codecs: { videoSend: null, videoRecv: null, audioSend: null, audioRecv: null }, impl: { enc: null, dec: null }, counters: { inAudio: 0, inVideo: 0, outAudio: 0, outVideo: 0, remoteAudio: 0, remoteVideo: 0, remoteAt: 0 } };
+    // Whether the pair in use goes through a relay on either side, from the
+    // stats passes; null until one names a pair. It picks the camera's ceiling.
+    private relayed: boolean | null = null;
+    // The most each video may send through a relay, bps, as our server says it
+    // now (setRelayLimits); 0 for no limit of its own.
+    private relayLimits: Record<'camera' | 'screen_share', number> = { camera: 0, screen_share: 0 };
+    // Whether the upload may be tried past what the browser tries for by
+    // itself, and how many stats passes in a row found it wide (reviewUpload).
+    private uploadProbe: 'idle' | 'tried' | 'raised' = 'idle';
+    private widePasses = 0;
+    private uploadPair?: string;
+    // The description held being applied again with the maximum (raiseUpload):
+    // an offer of this side's waits for it.
+    private raising: Promise<void> | null = null;
+    // The codecs a sender's setParameters refused, as "<mimeType> <fmtp>":
+    // the shape is written without them from then on (applyWanted).
+    private readonly refusedCodecs = new Set<string>();
 
     constructor( private readonly options: PeerOptions ) {
         this.ownCaps = options.caps;
@@ -631,6 +827,7 @@ export class P2PPeer {
         this.pc.ontrack = ( event ) => this.onTrack( event );
         this.pc.oniceconnectionstatechange = () => this.onIceStateChange();
         this.pc.onconnectionstatechange = () => this.onConnectionStateChange();
+        this.pc.onsignalingstatechange = () => this.onSignalingStateChange();
 
         // The impolite side offers first, with a warm section per source. The
         // polite side makes none of its own: a browser only matches offered
@@ -643,7 +840,7 @@ export class P2PPeer {
                 const init: RTCRtpTransceiverInit = { direction: 'sendrecv' };
 
                 if( SOURCE_KIND[ source ] === 'video' ){
-                    init.sendEncodings = [ { maxBitrate: source === 'screen_share' ? screenCeiling( SCREEN_DEFAULT_HEIGHT ) : CAMERA_MAX_BITRATE } ];
+                    init.sendEncodings = [ { maxBitrate: source === 'screen_share' ? screenCeiling( SCREEN_DEFAULT_HEIGHT ) : CAMERA_RELAY_MAX_BITRATE } ];
                 } else {
                     init.sendEncodings = [ { maxBitrate: audioCeiling( source ) } ];
                 }
@@ -655,24 +852,60 @@ export class P2PPeer {
 
                 if( SOURCE_KIND[ source ] === 'video' ){
                     applyCodecPreferences( transceiver, offerOrder( this.ownCaps, source ) );
+                } else if( source === 'microphone' && applyRedPreferences( transceiver ) ){
+                    this.trace( 'microphone offers RED first' );
                 }
             }
         }
 
         this.statsTimer = window.setInterval( () => { void this.collectStats(); }, STATS_INTERVAL );
 
-        // A connection that has not come up in CONNECT_RELAY_AT is tried
-        // over the relay alone before it is given up on: a path that ICE
-        // cannot find in eight seconds is not going to be found, and a relay
-        // allocation takes one or two.
-        // A hold lets both of these go by: the ladder starts over when it
-        // lifts (`releaseHold`).
+        // The connect clocks start with the negotiation (startConnectClock);
+        // until then only a negotiation that never completes is given up.
+        this.armConnectDeadline( NEGOTIATE_DEADLINE );
+    }
+
+    // Both descriptions held: the first time, the connect clocks start; every
+    // time, an attempt in flight counts its deadline from here.
+    private onSignalingStateChange(): void {
+        if( this.closed || this.pc.signalingState !== 'stable' || ! this.pc.localDescription || ! this.pc.remoteDescription ) return;
+
+        this.stableAt = Date.now();
+
+        if( this.negotiatedAt > 0 ) return;
+
+        this.negotiatedAt = this.stableAt;
+        this.trace( 'negotiated ' + ( this.negotiatedAt - this.connectStartedAt ) + 'ms after the peer was made: the connect clock starts' );
+        this.startConnectClock();
+    }
+
+    // A connection that has not come up CONNECT_RELAY_AT after the
+    // negotiation is tried over the relay alone before it is given up on: a
+    // path that ICE cannot find in eight seconds of checks is not going to
+    // be found, and a relay allocation takes one or two. The impolite side
+    // restarts; the polite one goes to the relay alone and answers it.
+    // A hold lets both of these go by: the ladder starts over when it lifts
+    // (`releaseHold`).
+    private startConnectClock(): void {
+        if( this.closed || this.everConnected ) return;
+
+        if( this.connectRelayTimer !== null ) window.clearTimeout( this.connectRelayTimer );
+
         this.connectRelayTimer = window.setTimeout( () => {
             this.connectRelayTimer = null;
 
             if( this.closed || this.everConnected || this.held || this.restarting || this.restartDeadline !== null ) return;
 
-            this.trace( 'no connection after ' + CONNECT_RELAY_AT + 'ms, trying the relay alone' );
+            // The polite side keeps every candidate, its relay's among them:
+            // the other side's restart over the relay alone pairs with any
+            // of them, and a side that reaches no TURN server keeps its way.
+            // Its own ICE failing is what makes it restart (onIceStateChange).
+            if( this.polite ){
+                this.trace( 'no connection ' + CONNECT_RELAY_AT + 'ms after the negotiation: the other side restarts over the relay alone, this side answers' );
+                return;
+            }
+
+            this.trace( 'no connection ' + CONNECT_RELAY_AT + 'ms after the negotiation, trying the relay alone' );
             void this.restart( true, 'no connection', true );
         }, CONNECT_RELAY_AT );
 
@@ -687,12 +920,60 @@ export class P2PPeer {
 
             if( this.closed || this.everConnected || this.held ) return;
 
-            this.fail( 'ice_failed', 'no connection after ' + ( Date.now() - this.connectStartedAt ) + 'ms' );
+            // An attempt in flight is judged by its own deadline, which
+            // counts from its answer: the restarts are few, so this ends.
+            if( this.restarting || this.restartDeadline !== null ){
+                this.armConnectDeadline( RESTART_DEADLINE );
+                return;
+            }
+
+            const now = Date.now();
+            const since = now - this.connectStartedAt;
+
+            // No offer and answer yet, from a side that has spoken lately:
+            // it is slow, not gone, and the room would wait for it as well.
+            if( this.negotiatedAt === 0 && this.peerHeardAt > 0 ){
+                const more = Math.min( NEGOTIATE_IDLE - ( now - this.peerHeardAt ), NEGOTIATE_MAX - since );
+
+                if( more > 250 ){
+                    this.trace( 'the offer and answer were not exchanged in ' + since + 'ms, but the other side spoke ' + ( now - this.peerHeardAt ) + 'ms ago: waiting up to ' + more + 'ms more' );
+                    this.armConnectDeadline( more );
+                    return;
+                }
+            }
+
+            this.fail( 'ice_failed', this.negotiatedAt === 0
+                ? 'the offer and answer were not exchanged in ' + since + 'ms'
+                : 'no connection ' + ( Date.now() - this.negotiatedAt ) + 'ms after the negotiation, ' + since + 'ms after the peer was made' );
         }, after );
     }
 
     get polite(): boolean {
         return this.options.polite;
+    }
+
+    // Told by the session of every signal the other side sends this peer,
+    // whatever its kind.
+    heardFromPeer(): void {
+        this.peerHeardAt = Date.now();
+    }
+
+    // How long the polite side gives the other side's restart to arrive
+    // before it makes its own (POLITE_RESTART_DELAY). With the hold spent,
+    // one side cannot be reached and no restart of the other side's can
+    // arrive: the moment it always had, for a glare alone, and a side whose
+    // own socket stayed down for a minute reached the room seconds later
+    // than it did.
+    private politeWait(): number {
+        if( this.holdSpent ) return POLITE_UNREACHABLE_DELAY;
+
+        let roundTrip = 0;
+
+        try {
+            roundTrip = this.options.signalRoundTrip ? this.options.signalRoundTrip() : 0;
+        } catch (e) {}
+
+        return Math.min( POLITE_RESTART_MAX, POLITE_RESTART_DELAY + 2 * Math.max( 0, Number.isFinite( roundTrip ) ? roundTrip : 0 ) );
     }
 
     private trace( line: string ): void {
@@ -780,6 +1061,80 @@ export class P2PPeer {
         this.expectedVideo = new Set( sources );
     }
 
+    // Which of the other side's pictures are on and shown here, for what a
+    // quality reading says this side plays.
+    setShownVideo( sources: Set<P2PSource> ): void {
+        this.shownVideo = new Set( sources );
+    }
+
+    // Which of the other side's sounds are on, for what a quality reading says
+    // this side plays.
+    setExpectedAudio( sources: Set<P2PSource> ): void {
+        this.expectedAudio = new Set( sources );
+    }
+
+    // What changed here since the last reading (quality.ts), with the page's
+    // and machine's own; nothing before the connection has had two stats
+    // passes.
+    qualityReading( health?: QualityHealth ): QualityReading | undefined {
+        return this.quality.reading( health );
+    }
+
+    // Whether redundant audio (RED, RFC 2198) leads the microphone's codecs
+    // each way. What a sender sends is the first of its negotiated codecs,
+    // and a browser sends RED only when it comes first; a stats entry names a
+    // RED stream after the opus inside it, so the parameters are what say.
+    redState(): { send: boolean; recv: boolean } | null {
+        const transceiver = this.transceivers.get( 'microphone' );
+
+        if( ! transceiver ) return null;
+
+        const leads = ( codecs: Array<{ mimeType?: string }> | undefined ) => String( codecs?.[ 0 ]?.mimeType ?? '' ).toLowerCase() === 'audio/red';
+
+        try {
+            return { send: leads( transceiver.sender.getParameters().codecs ), recv: leads( transceiver.receiver.getParameters().codecs ) };
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // The mode a source's capture was opened at, for a quality reading.
+    private captureMode( source: P2PSource ): QualityMode | undefined {
+        try {
+            const settings = this.localTracks.get( source )?.getSettings();
+
+            if( settings && typeof settings.width === 'number' && typeof settings.height === 'number' ){
+                return { width: settings.width, height: settings.height, ...( typeof settings.frameRate === 'number' ? { fps: Math.round( settings.frameRate ) } : {} ) };
+            }
+        } catch (e) {}
+
+        return undefined;
+    }
+
+    // Which sources a quality reading speaks of at this stats pass: this
+    // side's that are live, switched on and not paused for the other side
+    // drawing none of them, and the other side's that are on and shown here.
+    private qualityScope( sources: Record<string, P2PSource> ): QualityScope {
+        const sending = new Set<P2PSource>();
+
+        for( const source of SOURCE_ORDER ){
+            const track = this.localTracks.get( source );
+
+            if( ! track || track.readyState !== 'live' || track.enabled === false ) continue;
+            if( SOURCE_KIND[ source ] === 'video' && this.wanted.get( source ) === 0 ) continue;
+
+            sending.add( source );
+        }
+
+        return {
+            sources,
+            sending,
+            playing       : new Set( [ ...this.shownVideo, ...this.expectedAudio ] ),
+            sourceOfTrack : ( id ) => this.sourceOfInboundTrack( id ),
+            modeOf        : ( source ) => this.captureMode( source )
+        };
+    }
+
     get isConnected(): boolean {
         const state = this.pc.iceConnectionState;
 
@@ -791,6 +1146,15 @@ export class P2PPeer {
     async setLocalTrack( source: P2PSource, track: MediaStreamTrack | null ): Promise<void> {
         if( this.closed ) return;
 
+        const newShare = source === 'screen_share' && ! this.localTracks.get( source );
+        if( source === 'screen_share' && this.localTracks.get( source ) !== track ){
+            this.smallShare = false;
+            this.sharePreviewAt = null;
+            this.interruptShare();
+            this.shareRetryWait = SCREEN_RETRY_MS;
+            this.shareLiftedAt = null;
+            this.lastOutbound.delete( source );
+        }
         this.localTracks.set( source, track );
 
         // A wish of zero was the other side saying "I am not drawing this" —
@@ -806,6 +1170,18 @@ export class P2PPeer {
 
         if( ! transceiver ) return;
 
+        if( newShare && track && this.isConnected ){
+            const start = await this.startScreenSmall( track );
+            // A later stop or replacement owns the sender now.
+            if( this.closed || this.localTracks.get( source ) !== track || this.transceivers.get( source ) !== transceiver ) return;
+            if( start === 'reduced' && this.isConnected && this.wanted.get( source ) !== 0 ){
+                this.smallShare = true;
+                this.trace( 'screen starts reduced: camera queued on a narrow upload' );
+            } else if( start === 'preview' && this.isConnected && ! this.wanted.has( source ) ){
+                this.sharePreviewAt = Date.now();
+            }
+        }
+
         await this.attachLocalTrack( transceiver, source, track );
     }
 
@@ -818,14 +1194,13 @@ export class P2PPeer {
 
         // The scale is relative to the track, and a new track may be another
         // size. A screen share that starts before the other side has said how
-        // big it shows it is shaped anyway (1080 lines, the detail-first
+        // big it shows it is shaped anyway (up to 1080 lines, the detail-first
         // degradation, the screen's codec), so a 4K capture is never encoded
         // whole for the second or two before the wish arrives. A track taken
         // away is shaped too: the encoding goes inactive for the pause, and
-        // its coming back is then a change the browser acts on.
-        if( SOURCE_KIND[ source ] === 'video' ){
-            this.applyWanted( source );
-        }
+        // its coming back is then a change the browser acts on. Audio goes
+        // inactive and comes back the same way (applyAudioShape).
+        this.applyWanted( source );
     }
 
     private nextFreeSource( kind: string ): P2PSource | null {
@@ -863,6 +1238,8 @@ export class P2PPeer {
 
             if( kind === 'video' ){
                 applyCodecPreferences( transceiver, answerOrder( this.ownCaps, this.peerCaps, source ) );
+            } else if( source === 'microphone' && applyRedPreferences( transceiver ) ){
+                this.trace( 'microphone answers RED first' );
             }
 
             const track = this.localTracks.get( source );
@@ -888,9 +1265,33 @@ export class P2PPeer {
 
             if( this.wanted.get( source ) === height ) continue;
 
+            if( source === 'screen_share' ) this.sharePreviewAt = null;
+            if( source === 'screen_share' && ! height ){
+                this.smallShare = false;
+                this.interruptShare();
+                this.lastOutbound.delete( source );
+            }
             this.wanted.set( source, height );
             this.applyWanted( source );
         }
+    }
+
+    // The most this side sends of each video while the call goes through a
+    // relay, kbit/s, null for no limit: our servers' own say over their
+    // traffic, which may come and go while the call runs. Written to the
+    // running senders at once, nothing negotiated again. A direct call is
+    // never held to it, and one that moves onto a relay is from the stats
+    // pass that says so.
+    setRelayLimits( limits: RelayLimits | null ): void {
+        const bps = ( value: unknown ) => typeof value === 'number' && Number.isFinite( value ) && value > 0 ? Math.round( value * 1000 ) : 0;
+        const next = { camera: bps( limits?.camera ), screen_share: bps( limits?.screen ) };
+
+        if( next.camera === this.relayLimits.camera && next.screen_share === this.relayLimits.screen_share ) return;
+
+        this.relayLimits = next;
+        this.trace( 'relay limits: ' + ( next.camera || next.screen_share ? 'camera ' + ( next.camera ? next.camera / 1000 + 'k' : 'none' ) + ', screen ' + ( next.screen_share ? next.screen_share / 1000 + 'k' : 'none' ) : 'none' ) );
+        this.applyWanted( 'camera' );
+        this.applyWanted( 'screen_share' );
     }
 
     // What the screen's sender gives up when the link or the CPU can't keep
@@ -944,8 +1345,8 @@ export class P2PPeer {
 
     // Chrome refuses setParameters before the first negotiation, so a wish
     // that arrives early is kept and applied once ICE connects. Audio has no
-    // wish, only its ceiling, which the adopted sections of the polite side
-    // get the same way.
+    // wish, only its ceiling and whether it has a track, which the adopted
+    // sections of the polite side get the same way.
     private applyWanted( source: P2PSource ): void {
         if( this.closed || ! this.negotiated ) return;
 
@@ -954,12 +1355,17 @@ export class P2PPeer {
         if( ! transceiver ) return;
 
         if( SOURCE_KIND[ source ] === 'audio' ){
-            this.applyAudioCeiling( transceiver, source );
+            this.applyAudioShape( transceiver, source );
             return;
         }
 
+        const retryLater = () => {
+            const last = this.videoShapeRefused.get( source );
+            const wait = last ? Math.min( 30_000, last.wait * 2 ) : STATS_INTERVAL;
+            this.videoShapeRefused.set( source, { at: Date.now(), wait } );
+        };
         const run = async () => {
-            if( this.closed ) return;
+            if( this.closed || this.transceivers.get( source ) !== transceiver ) return;
 
             const sender = transceiver.sender;
             const wanted = this.wanted.get( source );
@@ -968,10 +1374,10 @@ export class P2PPeer {
             try {
                 params = sender.getParameters();
             } catch (e) {
-                return;
+                return retryLater();
             }
 
-            if( ! params.encodings || params.encodings.length === 0 ) return;
+            if( ! params.encodings || params.encodings.length === 0 ) return retryLater();
 
             const encoding = params.encodings[0];
 
@@ -980,9 +1386,28 @@ export class P2PPeer {
             // both handle if not; for the screen, the codec that keeps text.
             const negotiated = ( params.codecs || [] ).map( ( codec ) => familyOf( codec ) ).filter( ( family ): family is string => family !== null );
             const family = this.peerCaps && negotiated.length > 0 ? chooseSendFamily( this.ownCaps, this.peerCaps, negotiated, source ) : null;
-            const codec = family ? negotiatedCodec( params.codecs || [], family ) : null;
+            const picked = family ? negotiatedCodec( params.codecs || [], family, sendCapabilities() ) : null;
+            // A codec this sender's browser refused once is not written again
+            // (the catch below), and the encoding's own codec, if any, is left
+            // as it is.
+            const refused = !! picked && this.refusedCodecs.has( codecKey( picked ) );
+            const codec = refused ? null : picked;
             const fast = !! family && !! this.peerCaps && fastDirection( this.ownCaps, this.peerCaps, family );
-            const shape = source === 'screen_share' ? screenShape( wanted, sender.track, fast ) : cameraShape( wanted, sender.track );
+            const shape = source === 'screen_share' ? screenShape( wanted, sender.track, fast ) : cameraShape( wanted, sender.track, this.relayed === false ? CAMERA_DIRECT_MAX_BITRATE : CAMERA_RELAY_MAX_BITRATE );
+
+            // Our servers' limit on what goes through their relay, over
+            // whatever ceiling the size asks for. A path not known yet counts
+            // as relayed, as it does for the camera's ceiling.
+            const limit = this.relayed === false ? 0 : this.relayLimits[ source === 'screen_share' ? 'screen_share' : 'camera' ];
+
+            if( limit > 0 && shape.maxBitrate > limit ) shape.maxBitrate = limit;
+
+            // An upload that can't carry the size (picture-size.ts).
+            if( source === 'camera' ) shape.scale = Math.max( shape.scale, this.pictureShrink );
+            if( source === 'screen_share' && ( this.smallShare || this.sharePreviewAt !== null ) ){
+                const lines = this.smallShare ? SCREEN_SQUEEZED_HEIGHT : SCREEN_SMALL_HEIGHT;
+                shape.scale = Math.max( shape.scale, trackHeight( sender.track ) / lines );
+            }
 
             // A source with no track is an inactive encoding, not an idle
             // active one. The pause is then a real allocation change held for
@@ -995,6 +1420,18 @@ export class P2PPeer {
             // it did changed its allocation; the one write that changed it
             // brought the picture back at once.
             if( ! sender.track ) shape.active = false;
+
+            // Only count a shape the browser actually accepted. A shared
+            // window may also change size while setParameters is in flight.
+            const height = trackHeight( sender.track );
+            const accepted = () => {
+                this.videoShapeRefused.delete( source );
+                this.shapedFrom.set( source, height );
+                if( source === 'camera' ){
+                    this.cameraRate = shape.active ? shape.maxFramerate : 0;
+                    this.cameraScale = shape.scale;
+                }
+            };
 
             // Nothing to say means nothing to write.
             //
@@ -1017,20 +1454,15 @@ export class P2PPeer {
                 && encoding.maxBitrate === shape.maxBitrate
                 && encoding.scaleResolutionDownBy === shape.scale
                 && ( encoding.maxFramerate ?? null ) === ( shape.maxFramerate ?? null )
-                && currentCodec === wantedCodec
-                && this.shapedFrom.get( source ) === trackHeight( sender.track )
+                && ( refused || currentCodec === wantedCodec )
+                && this.shapedFrom.get( source ) === height
                 && ( source !== 'screen_share' || this.screenDegradationWritten === this.screenDegradation ) ){
-                return;
+                return accepted();
             }
 
             encoding.active = shape.active;
             encoding.maxBitrate = shape.maxBitrate;
             encoding.scaleResolutionDownBy = shape.scale;
-
-            // The scale is relative to the capture, so the size it was worked
-            // out from is kept: a shared window the other person resizes
-            // changes the capture under us, and nothing else would notice.
-            this.shapedFrom.set( source, trackHeight( sender.track ) );
 
             if( shape.maxFramerate ){
                 encoding.maxFramerate = shape.maxFramerate;
@@ -1054,9 +1486,30 @@ export class P2PPeer {
 
             try {
                 await sender.setParameters( params );
+                accepted();
                 if( source === 'screen_share' ) this.screenDegradationWritten = degradation;
             } catch (e) {
-                if( ! this.closed ) this.warn( 'setParameters failed', e );
+                if( this.closed ) return;
+
+                // A browser can refuse the very codec its own negotiation
+                // lists ("Attempted to use an unsupported codec for layer 0"),
+                // and the whole write goes with it: the ceiling, the scale and
+                // the pause the other side asked for. Two H.265 senders, Safari
+                // on a Mac and Chrome on Android, had every write refused so
+                // for whole calls (7 Nov 2026) and sent on libwebrtc's own
+                // 2.5 and 2 Mbps caps at 763p and 960p, on clean paths with
+                // estimates of 5.5 and 3.6 Mbps. So the codec is set aside and
+                // the shape written again without it, on fresh parameters; the
+                // sender keeps the codec it already sends with.
+                if( codec && /codec/i.test( String( ( e as any )?.message ?? e ) ) ){
+                    this.refusedCodecs.add( codecKey( codec ) );
+                    this.warn( 'setParameters refused ' + codec.mimeType + ', written again without it', e );
+                    await run();
+                    return;
+                }
+
+                if( ! this.videoShapeRefused.has( source ) ) this.warn( 'setParameters failed', e );
+                retryLater();
             }
         };
 
@@ -1065,7 +1518,15 @@ export class P2PPeer {
         this.paramChains.set( source, chain );
     }
 
-    private applyAudioCeiling( transceiver: RTCRtpTransceiver, source: P2PSource ): void {
+    // An audio source with no track is an inactive encoding, as a video one
+    // is: it sends nothing either way, but an active one still weighs on the
+    // sender's bandwidth. Measured 4 Nov 2026 in Chrome 156 through a shaped
+    // upload, with the shared screen's sender empty as it is in nearly every
+    // call: on 300 kbps or less the estimate stayed at about 262 kbps and the
+    // camera's target at 30, as in the production traces of that week. The
+    // camera's target with it inactive, caller and callee: 300 kbps 30 -> 122
+    // and 88, 450 kbps 30 -> 204 and 213.
+    private applyAudioShape( transceiver: RTCRtpTransceiver, source: P2PSource ): void {
         const run = async () => {
             if( this.closed ) return;
 
@@ -1079,16 +1540,29 @@ export class P2PPeer {
 
             if( ! params.encodings || params.encodings.length === 0 ) return;
 
-            const ceiling = audioCeiling( source );
+            const encoding = params.encodings[0];
+            const ceiling = source === 'microphone' ? this.micCeiling.bitrate : audioCeiling( source );
+            const active = !! transceiver.sender.track;
 
-            if( params.encodings[0].maxBitrate === ceiling ) return;
+            if( encoding.maxBitrate === ceiling && encoding.active === active ){
+                this.audioShapeRefused.delete( source );
+                return;
+            }
 
-            params.encodings[0].maxBitrate = ceiling;
+            encoding.maxBitrate = ceiling;
+            encoding.active = active;
 
             try {
                 await transceiver.sender.setParameters( params );
+                this.audioShapeRefused.delete( source );
             } catch (e) {
-                if( ! this.closed ) this.warn( 'audio setParameters failed', e );
+                if( this.closed ) return;
+
+                // A microphone left inactive is silent under a control that
+                // reads on, so this is asked again at each stats pass.
+                if( ! this.audioShapeRefused.has( source ) ) this.warn( 'audio setParameters failed', e );
+
+                this.audioShapeRefused.add( source );
             }
         };
 
@@ -1112,14 +1586,28 @@ export class P2PPeer {
     }
 
     private async negotiate(): Promise<void> {
+        if( this.raising ) await this.raising;
         if( this.closed ) return;
 
         if( this.polite && ! this.pc.remoteDescription ){
+            this.restartPending = false;
             return;
         }
 
+        // One offer at a time: the browser asks again once the answer is in.
+        if( this.waitingOffer ) return;
+
         try {
             this.makingOffer = true;
+
+            if( this.restartPending && this.offersUnapplied() ){
+                await this.offerUnapplied();
+                return;
+            }
+
+            // This offer is the one a pending restart called for: the browser
+            // puts the new credentials in it.
+            this.restartPending = false;
             await this.pc.setLocalDescription();
 
             if( this.closed ) return;
@@ -1131,6 +1619,57 @@ export class P2PPeer {
             this.warn( 'negotiation failed', e );
         } finally {
             this.makingOffer = false;
+        }
+    }
+
+    private get offerOut(): boolean {
+        return this.makingOffer || this.waitingOffer !== null || this.pc.signalingState !== 'stable';
+    }
+
+    private offersUnapplied(): boolean {
+        return ! this.offersPlain && this.pc.signalingState === 'stable'
+            && this.towardsFirefox && ! fromFirefox( this.pc.localDescription?.sdp );
+    }
+
+    private async offerUnapplied(): Promise<void> {
+        this.restartPending = false;
+
+        const offer = await this.pc.createOffer();
+
+        if( this.closed ) return;
+
+        // An offer of the other side's was taken while this one was made.
+        if( this.pc.signalingState !== 'stable' ) return;
+
+        this.waitingOffer = { type: offer.type, sdp: offer.sdp };
+
+        const sent = this.outgoing( this.waitingOffer );
+
+        this.options.send( {
+            kind: 'sdp',
+            description: { type: sent.type, sdp: inItsRole( sent.sdp ?? '', this.pc.currentLocalDescription?.sdp, this.pc.currentRemoteDescription?.sdp ) },
+            mids: this.midMap()
+        } );
+        this.trace( 'the restart\'s offer is out to Firefox, applied here once it is answered' );
+    }
+
+    private async applyWaitingOffer(): Promise<boolean> {
+        const offer = this.waitingOffer;
+
+        this.waitingOffer = null;
+
+        if( ! offer ) return true;
+
+        try {
+            await this.pc.setLocalDescription( offer );
+            return true;
+        } catch (e) {
+            if( this.closed ) return false;
+
+            this.warn( 'the restart\'s offer could not be applied with its answer here, restarting as with any browser', e );
+            this.offersPlain = true;
+            await this.requestIceRestart();
+            return false;
         }
     }
 
@@ -1149,43 +1688,81 @@ export class P2PPeer {
 
         if( body.kind === 'sdp' ){
             const description = body.description;
-            const offerCollision = description.type === 'offer' && ( this.makingOffer || this.pc.signalingState !== 'stable' );
+            // A restart of this side's still waiting for its offer counts as
+            // an offer of its own: Chrome and Safari answer with new ICE
+            // credentials whenever a restart is pending, and Firefox refuses
+            // such an answer to an offer that did not restart ICE, left
+            // holding its own offer with the call's media stopped. The
+            // impolite side's restart goes first, and the polite side's offer
+            // is made again after it.
+            const offerCollision = description.type === 'offer' && ( this.offerOut || this.restartPending );
 
             if( description.type === 'offer' ) this.lastOfferAt = Date.now();
+
+            this.towardsFirefox = fromFirefox( description.sdp );
 
             this.ignoreOffer = ! this.polite && offerCollision;
 
             if( this.ignoreOffer ) return;
 
+            if( description.type === 'offer' ) this.waitingOffer = null;
+            else if( description.type === 'answer' && ! await this.applyWaitingOffer() ) return;
+
             if( body.mids ){
                 this.applyRemoteMids( body.mids );
+            }
+
+            // An offer over a description already held, with ICE credentials
+            // of its own, is the other side's ICE restart.
+            const heldUfrag = this.pc.remoteDescription ? iceUfrag( this.pc.remoteDescription.sdp ) : null;
+            const newIce = heldUfrag !== null && iceUfrag( description.sdp ?? '' ) !== heldUfrag;
+            const restarted = description.type === 'offer' && newIce;
+
+            if( restarted ) this.lastRestartOfferAt = Date.now();
+            // New credentials can arrive before the browser reports a
+            // different pair. Qualify the new path on fresh readings.
+            if( newIce ){
+                this.uploadProbe = 'idle';
+                this.interruptSending();
             }
 
             // Lines for payload types the description does not declare go
             // first, whatever else happens to it: a description that arrived
             // with them is refused whole (withoutOrphanPayloads). Then the
-            // stereo screen audio, which must never cost the call: anything
+            // stereo screen audio and how far the upload may be tried
+            // (withUploadMost), which must never cost the call: anything
             // the browser will not take is retried as it arrived, less those
             // lines, before the call is given up on.
             const arrived = this.incoming( description );
 
+            const local = this.withOwnMarks( arrived );
             try {
-                await this.pc.setRemoteDescription( this.withStereoScreenAudio( arrived ) );
+                await this.pc.setRemoteDescription( local );
             } catch (e) {
                 let recovered = false;
 
                 try {
                     await this.pc.setRemoteDescription( arrived );
+                    if( this.uploadProbe === 'raised' && local.sdp?.includes( 'x-google-max-bitrate=' ) ) this.uploadProbe = 'tried';
                     recovered = true;
                     this.warn( 'kept the description as it arrived', e );
                 } catch (again) {
                     if( ! this.closed ) this.warn( 'setRemoteDescription failed', again );
                 }
 
-                if( ! recovered ) return;
+                if( ! recovered ){
+                    if( description.type === 'answer' ) await this.recoverRefusedAnswer();
+                    return;
+                }
             }
 
             if( this.closed ) return;
+
+            // Their offer is taken, so none of this side's is out, also not
+            // one that was still being made as theirs arrived.
+            if( description.type === 'offer' ) this.waitingOffer = null;
+
+            if( description.type === 'answer' ) this.answerRecoveries = 0;
 
             await this.flushCandidates();
 
@@ -1210,6 +1787,23 @@ export class P2PPeer {
                 // is set the same way a wish is, now that the answer is in.
                 for( const source of SOURCE_ORDER ){
                     this.applyWanted( source );
+                }
+
+                // The other side's ICE restart, answered before a first
+                // connection: this side's attempt too, watched from now, so
+                // its own connect clock does not restart over it. Either side
+                // may make it, the one whose own ICE failed: a callee whose
+                // caller heard the relay late answered at once and checked
+                // alone until its browser gave up, and only its own offer
+                // has the two sides start their checks together.
+                if( restarted && ! this.everConnected && ! this.isConnected && ! this.held && ! this.closed && ! this.failed ){
+                    if( this.restartDeadline !== null ){
+                        this.watchAttempt( 'the other side\'s restart', null );
+                    } else if( ! this.takeOtherAttempt( null ) ){
+                        this.trace( 'the other side restarted once more than this side counts: its deadline ends it' );
+                    }
+                } else if( restarted && this.polite && ! this.closed && ! this.failed ){
+                    this.endRestartWait();
                 }
             }
 
@@ -1403,15 +1997,115 @@ export class P2PPeer {
         this.options.send( { kind: 'candidate', candidate: event.candidate.toJSON() } );
     }
 
-    private withStereoScreenAudio( description: RTCSessionDescriptionInit ): RTCSessionDescriptionInit {
+    // A shared screen on an upload that proved wide has it tried further
+    // (raiseUpload), for the rest of the call. A camera alone has all it takes
+    // without, and a narrow upload is left to the browser, as its sound and
+    // picture paid for the trying.
+    private reviewUpload( estimate: number | null, pairId?: string ): void {
+        // A report without a selected pair breaks the run of estimates.
+        // It does not establish a new path or undo a browser refusal.
+        if( ! pairId ){
+            this.widePasses = 0;
+            return;
+        }
+        // Even after a successful probe ICE can change paths without going
+        // through disconnected. Don't carry its maximum into a new exchange.
+        if( this.uploadPair !== pairId ){
+            this.uploadProbe = 'idle';
+            this.widePasses = 0;
+            this.uploadPair = pairId;
+        }
+        if( this.uploadProbe !== 'idle' ) return;
+        if( ! this.isConnected ){
+            this.widePasses = 0;
+            return;
+        }
+
+        this.widePasses = estimate !== null && estimate >= UPLOAD_WIDE_BPS ? this.widePasses + 1 : 0;
+
+        const screen = this.localTracks.get( 'screen_share' );
+        if( this.widePasses < UPLOAD_WIDE_PASSES || ! screen || ! canMarkUpload( this.pc.currentRemoteDescription?.sdp ) ) return;
+        // In turn with the signals that arrive, so none finds the connection
+        // halfway through. The next pass asks again where it could not be done.
+        const current = () => this.uploadProbe === 'idle' && ! this.closed && ! this.held && ! this.restarting && ! this.restartPending
+            && ! this.offerOut && this.pc.signalingState === 'stable' && this.isConnected && this.uploadPair === pairId
+            && this.widePasses >= UPLOAD_WIDE_PASSES && this.localTracks.get( 'screen_share' ) === screen && screen.readyState !== 'ended';
+        const run = async () => {
+            // The path can change behind a queued signal, before the next stats tick.
+            if( ! current() ) return;
+            const pair = await this.pc.getStats().then( selectedPair, () => undefined );
+            if( ! current() ) return;
+            if( ! pair || pair.id !== pairId || ! Number.isFinite( pair.availableOutgoingBitrate ) || pair.availableOutgoingBitrate < UPLOAD_WIDE_BPS ){
+                this.widePasses = 0;
+                return;
+            }
+            if( ! canMarkUpload( this.pc.currentRemoteDescription?.sdp ) ) return;
+
+            this.uploadProbe = 'tried';
+            this.trace( 'the upload is wide (' + kbps( estimate ) + '), tried to ' + UPLOAD_MOST_KBPS / 1000 + ' Mbps' );
+            this.raising = this.raiseUpload();
+            await this.raising;
+            this.raising = null;
+        };
+
+        this.signalChain = this.signalChain.then( run, run );
+    }
+
+    // The maximum is this side's alone, so it is said to this side's browser
+    // alone: the description held is applied once more with it, in the role it
+    // came in, and nothing goes out. A real exchange would do as well but for
+    // the codecs: both sides order theirs anew once they know each other's,
+    // so it moved a Mac's screen from VP9 to H.265 mid-call, or back, and the
+    // picture stood still 5 to 7 seconds in Safari (25 Dec 2026).
+    private async raiseUpload(): Promise<void> {
+        const held = this.pc.currentRemoteDescription;
+
+        if( ! held?.sdp ) return;
+
+        try {
+            const again = { type: held.type, sdp: withUploadMost( heldAgain( held.sdp ), UPLOAD_MOST_KBPS ) };
+
+            if( held.type === 'offer' ){
+                await this.pc.setRemoteDescription( again );
+                // An answer made while a restart waits carries new ICE
+                // credentials, which the other side would never hear of.
+                if( this.restartPending ){
+                    await this.pc.setRemoteDescription( { type: 'rollback' } );
+                    return;
+                }
+                if( ! this.closed ) await this.pc.setLocalDescription();
+            } else {
+                await this.pc.setLocalDescription();
+                if( ! this.closed ) await this.pc.setRemoteDescription( again );
+            }
+            // Reusing a refused maximum would make later offers fail on
+            // their first attempt and lose stereo sound in the fallback.
+            if( ! this.closed && this.uploadProbe === 'tried' ) this.uploadProbe = 'raised';
+        } catch (e) {
+            if( this.closed ) return;
+
+            this.warn( 'the upload is left to the browser', e );
+
+            try {
+                if( this.pc.signalingState === 'have-local-offer' ) await this.pc.setLocalDescription( { type: 'rollback' } );
+                else if( this.pc.signalingState === 'have-remote-offer' ) await this.pc.setRemoteDescription( { type: 'rollback' } );
+            } catch (again) {
+                if( ! this.closed ) this.warn( 'could not take the description back', again );
+            }
+        }
+    }
+
+    // What this side adds to a description that arrived, for its own senders.
+    private withOwnMarks( description: RTCSessionDescriptionInit ): RTCSessionDescriptionInit {
         try {
             if( ! description.sdp ) return description;
 
-            const sdp = withStereoOpus( description.sdp );
+            const stereo = withStereoOpus( description.sdp );
+            const sdp = this.uploadProbe === 'raised' ? withUploadMost( stereo, UPLOAD_MOST_KBPS ) : stereo;
 
             return sdp ? { type: description.type, sdp } : description;
         } catch (e) {
-            this.warn( 'could not mark the screen audio stereo', e );
+            this.warn( 'could not mark the screen audio stereo and the upload\'s maximum', e );
 
             return description;
         }
@@ -1421,8 +2115,8 @@ export class P2PPeer {
     // payload type its section does not declare (withoutOrphanPayloads).
     // The description this side keeps is untouched, and the answer that
     // comes back names only the payload types on the m-line anyway.
-    private outgoing( description: RTCSessionDescription ): RTCSessionDescriptionInit {
-        const json = description.toJSON() as RTCSessionDescriptionInit;
+    private outgoing( description: RTCSessionDescription | RTCSessionDescriptionInit ): RTCSessionDescriptionInit {
+        const json: RTCSessionDescriptionInit = 'toJSON' in description ? description.toJSON() : description;
 
         try {
             const result = withoutOrphanPayloads( json.sdp ?? '' );
@@ -1525,6 +2219,8 @@ export class P2PPeer {
     }
 
     private clearRestartTimers(): void {
+        this.restartTimerRun = null;
+
         if( this.restartTimer !== null ){
             window.clearTimeout( this.restartTimer );
             this.restartTimer = null;
@@ -1544,6 +2240,11 @@ export class P2PPeer {
         // From the event itself, not the stats tick two seconds later: a
         // state that comes and goes inside one tick used to leave no line.
         this.trace( 'ice ' + state );
+
+        if( ! this.isConnected ){
+            this.uploadProbe = 'idle';
+            this.interruptSending();
+        }
 
         // The restarts are not given back here but once media has flowed for
         // HEALTHY_RESET: a connection that comes up and drops again at once
@@ -1591,20 +2292,34 @@ export class P2PPeer {
     // the wait ran out whatever had arrived: on a slow path — TURN over TCP on
     // 443 — that abandoned the checks the other side's restart had begun, the
     // other side's next restart did the same to this one's, and the two ran
-    // both budgets out between them.
+    // both budgets out between them. A restart of the other side's that came
+    // in just before this side noticed the trouble is its attempt too: the
+    // other side often notices first, and a restart made over it abandoned
+    // the checks it had begun.
     private scheduleRestart( delay: number, why: string ): void {
         if( this.restartTimer !== null || this.restarting || this.restartDeadline !== null ) return;
 
         const startedAt = Date.now();
-        const wait = this.polite ? delay + POLITE_RESTART_DELAY : delay;
+        const politeWait = this.polite ? this.politeWait() : 0;
+        const wait = delay + politeWait;
 
-        this.restartTimer = window.setTimeout( () => {
+        const run = () => {
             this.restartTimer = null;
+            this.restartTimerRun = null;
 
-            if( this.polite && this.lastOfferAt >= startedAt && ! this.isConnected && this.takeOtherAttempt( null ) ) return;
+            // The other side's restart, taken as this side's attempt when it
+            // arrived (before a first connection): its own deadline decides.
+            if( this.restartDeadline !== null ) return;
+
+            const otherRestarted = this.lastOfferAt >= startedAt || this.lastRestartOfferAt >= startedAt - politeWait;
+
+            if( this.polite && otherRestarted && ! this.isConnected && this.takeOtherAttempt( null ) ) return;
 
             void this.restart( false, why, this.restartCount > 0 );
-        }, wait );
+        };
+
+        this.restartTimer = window.setTimeout( run, wait );
+        this.restartTimerRun = this.polite ? run : null;
     }
 
     // The other side's restart, arrived while this side was waiting to make
@@ -1628,8 +2343,9 @@ export class P2PPeer {
     }
 
     // Told by the session on every stats tick and whenever either side's
-    // presence changes. While this side's socket is down, or the relay has
-    // said the other side's is, no offer can reach the other side: a restart
+    // presence changes. While this side's socket is down or answers nothing,
+    // or the relay has said the other side's is gone, no offer can reach the
+    // other side: a restart
     // made then counted as a failed attempt, and a network change of ten
     // seconds on one side ran the budget out and put the call in the room for
     // good. Held, nothing escalates; released, the ladder starts over.
@@ -1683,14 +2399,27 @@ export class P2PPeer {
         }
 
         // What was tried while the other side could not hear it says nothing
-        // about the path, so the restarts are all there again.
-        this.restartCount = 0;
-        this.trace( 'escalation released after ' + ( heldFor / 1000 ).toFixed( 1 ) + 's: ' + why );
+        // about the path, so the restarts are all there again — HOLD_REFRESHES
+        // times until the connection has been healthy since. A socket that
+        // stalls and answers again every few seconds is held and released as
+        // often, and each release gave a dead call a whole new trial.
+        const refresh = this.holdRefreshes < HOLD_REFRESHES;
+
+        this.lastReleaseAt = Date.now();
+
+        if( refresh ){
+            this.holdRefreshes++;
+            this.restartCount = 0;
+        }
+
+        this.trace( 'escalation released after ' + ( heldFor / 1000 ).toFixed( 1 ) + 's: ' + why + ( refresh ? '' : ', the restarts stay as they were: given back ' + HOLD_REFRESHES + ' times since the connection was last healthy' ) );
 
         if( this.closed || this.failed ) return;
 
-        if( ! this.everConnected ){
-            this.armConnectDeadline( MAX_RESTARTS * RESTART_DEADLINE + 2000 );
+        // A deadline that ran out during the hold waited for this (it ends
+        // nothing while held), so one is armed again either way.
+        if( ! this.everConnected && ( refresh || this.connectDeadline === null ) ){
+            this.armConnectDeadline( refresh ? MAX_RESTARTS * RESTART_DEADLINE + 2000 : RESTART_DEADLINE );
         }
 
         if( ! this.isConnected ){
@@ -1805,8 +2534,9 @@ export class P2PPeer {
 
         void this.useRelayOnly();
 
-        this.restartTimer = window.setTimeout( () => {
+        const run = () => {
             this.restartTimer = null;
+            this.restartTimerRun = null;
 
             if( this.closed || this.failed || this.held ) return;
 
@@ -1818,22 +2548,32 @@ export class P2PPeer {
             }
 
             void this.restart( true, why + ', no restart came from the other side', true, 'path_dead' );
-        }, POLITE_RESTART_DELAY );
+        };
+
+        this.restartTimer = window.setTimeout( run, this.politeWait() );
+        this.restartTimerRun = run;
     }
 
     // The deadline an attempt has to bring the media back. A connection
     // still down is restarted again over the relay alone, and so is one that
     // came back carrying nothing; the restarts running out is the room. On
-    // the polite side an offer that arrived meanwhile is the other side's
-    // next attempt, begun at its own earlier deadline, and it is watched in
-    // turn rather than restarted over.
+    // the polite side an offer that arrived after the answer the attempt's
+    // checks counted from is the other side's next attempt, begun at its own
+    // earlier deadline, and it is watched in turn rather than restarted over;
+    // with none yet, the polite side waits for it (awaitOtherAttempt), since
+    // the two deadlines run out at about the same moment and the impolite
+    // side restarts at once. An offer that crossed this side's own restart,
+    // and was answered in its place, is the same attempt, not a next one: it
+    // was counted as one, and a polite side that crossed once ran its budget
+    // out an attempt early.
     private watchAttempt( what: string, giveUp: string | null ): void {
         if( this.restartDeadline !== null ) window.clearTimeout( this.restartDeadline );
 
         const startedAt = Date.now();
         const inboundThen = this.inboundPackets;
+        let extended = false;
 
-        this.restartDeadline = window.setTimeout( () => {
+        const judge = () => {
             this.restartDeadline = null;
 
             if( this.closed || this.failed || this.held ) return;
@@ -1841,20 +2581,111 @@ export class P2PPeer {
             const down = ! this.isConnected;
             const empty = ! down && this.expectInbound && this.inboundPackets === inboundThen;
 
+            // A connection still down gets RESTART_DEADLINE of checks from the
+            // attempt's own answer: over a slow trip the answer comes seconds
+            // after the offer, and the deadline used to run out on checks
+            // that had barely begun. No answer by ANSWER_WAIT more is the
+            // attempt failed.
+            // (An attempt this side answered was answered as it began.)
+            const answeredAt = this.pc.signalingState === 'stable' && ! this.waitingOffer ? Math.max( this.stableAt, startedAt ) : 0;
+
+            if( down ){
+                const now = Date.now();
+                const left = answeredAt ? RESTART_DEADLINE - ( now - answeredAt ) : startedAt + RESTART_DEADLINE + ANSWER_WAIT - now;
+
+                if( left > 250 ){
+                    if( ! extended ){
+                        extended = true;
+                        this.trace( what + ( answeredAt ? ' was answered ' + ( answeredAt - startedAt ) + 'ms after it began: its checks get ' + RESTART_DEADLINE + 'ms from the answer' : ' has no answer yet: waiting up to ' + ANSWER_WAIT + 'ms more' ) );
+                    }
+
+                    this.restartDeadline = window.setTimeout( judge, left );
+                    return;
+                }
+            }
+
             if( ! down && ! empty ){
                 this.trace( what + ' brought the media back in ' + ( Date.now() - startedAt ) + 'ms' );
                 this.liftRelayOnly( what + ' brought the media back' );
                 return;
             }
 
-            if( this.polite && this.lastOfferAt >= startedAt && this.takeOtherAttempt( down ? giveUp : 'path_dead' ) ) return;
+            const failedWhy = down
+                ? what + ' did not connect in ' + RESTART_DEADLINE + 'ms' + ( answeredAt ? ' from its answer' : ', and was never answered' )
+                : what + ' connected and brought nothing in ' + RESTART_DEADLINE + 'ms';
+
+            // (With the restarts run out there is nothing to wait for: the
+            // restart below gives the call up. Nor with the hold spent: no
+            // restart of the other side's can arrive.)
+            if( this.polite ){
+                if( this.lastOfferAt > ( answeredAt || startedAt ) && this.takeOtherAttempt( down ? giveUp : 'path_dead' ) ) return;
+
+                if( this.restartCount < MAX_RESTARTS && ! this.holdSpent ){
+                    this.awaitOtherAttempt( failedWhy, giveUp );
+                    return;
+                }
+            }
 
             if( down ){
-                void this.restart( false, what + ' did not connect in ' + RESTART_DEADLINE + 'ms', true, giveUp );
+                void this.restart( false, failedWhy, true, giveUp );
             } else {
-                void this.restart( true, what + ' connected and brought nothing in ' + RESTART_DEADLINE + 'ms', true, 'path_dead' );
+                void this.restart( true, failedWhy, true, 'path_dead' );
             }
-        }, RESTART_DEADLINE );
+        };
+
+        this.restartDeadline = window.setTimeout( judge, RESTART_DEADLINE );
+    }
+
+    // The polite side's attempt is over and the media is not back: the
+    // other side's next restart is due about now, so it is given politeWait
+    // to arrive and taken as this side's attempt if it does. Only if none
+    // does is the restart this side's own.
+    private awaitOtherAttempt( why: string, giveUp: string | null ): void {
+        if( this.restartTimer !== null ) window.clearTimeout( this.restartTimer );
+
+        const waitFrom = Date.now();
+        const wait = this.politeWait();
+        const inboundThen = this.inboundPackets;
+
+        this.trace( why + ': waiting up to ' + wait + 'ms for the other side\'s next restart' );
+
+        const run = () => {
+            this.restartTimer = null;
+            this.restartTimerRun = null;
+
+            if( this.closed || this.failed || this.held || this.restarting || this.restartDeadline !== null ) return;
+
+            const down = ! this.isConnected;
+
+            if( ! down && ( ! this.expectInbound || this.inboundPackets !== inboundThen ) ){
+                this.trace( 'the media came back while this side waited for the other side\'s restart' );
+                this.liftRelayOnly( 'the media came back' );
+                return;
+            }
+
+            if( this.lastOfferAt >= waitFrom && this.takeOtherAttempt( down ? giveUp : 'path_dead' ) ) return;
+
+            if( down ){
+                void this.restart( false, why + ', and no restart came from the other side', true, giveUp );
+            } else {
+                void this.restart( true, why + ', and no restart came from the other side', true, 'path_dead' );
+            }
+        };
+
+        this.restartTimer = window.setTimeout( run, wait );
+        this.restartTimerRun = run;
+    }
+
+    // A restart of the other side's arrived while the polite side waited for
+    // one: the wait ends now, so the attempt's deadline counts from this very
+    // answer rather than from the end of the wait.
+    private endRestartWait(): void {
+        const run = this.restartTimerRun;
+
+        if( this.restartTimer === null || ! run ) return;
+
+        window.clearTimeout( this.restartTimer );
+        run();
     }
 
     // The call's own ICE policy, back on the polite side once a relay-only
@@ -1987,8 +2818,57 @@ export class P2PPeer {
         this.watchAttempt( 'restart #' + this.restartsTotal, giveUp );
     }
 
-    private async restartIceNow(): Promise<void> {
+    // A restart takes its turn with the signals from the other side, so it
+    // never lands while an offer of theirs is being answered: the answer
+    // would carry the new credentials (`restartPending`).
+    private restartIceNow(): Promise<void> {
+        const run = () => this.requestIceRestart().catch( ( e ) => {
+            if( ! this.closed ) this.warn( 'ice restart failed', e );
+        } );
+
+        this.signalChain = this.signalChain.then( run, run );
+
+        return this.signalChain;
+    }
+
+    // An answer this side's browser will not take leaves it holding its own
+    // offer, where no later negotiation can begin and the other side's
+    // candidates name credentials it never applied: Firefox refusing an
+    // answer that changed ICE credentials stopped a call's media for good
+    // (31 Oct 2026). The offer is rolled back and ICE restarted, and the
+    // answer to a restart may carry any credentials. Twice at most until an
+    // answer applies, so two sides that cannot agree do not go on forever.
+    // Runs inside its turn in the signal chain, so it restarts directly.
+    private async recoverRefusedAnswer(): Promise<void> {
+        if( this.closed || this.pc.signalingState !== 'have-local-offer' ) return;
+
+        if( this.answerRecoveries >= ANSWER_RECOVERIES ){
+            this.trace( 'the answer was refused again, ' + ANSWER_RECOVERIES + ' recoveries since the last one that applied: left to the attempt\'s deadline' );
+            return;
+        }
+
+        this.answerRecoveries++;
+
+        try {
+            await this.pc.setLocalDescription( { type: 'rollback' } );
+        } catch (e) {
+            this.warn( 'could not roll back the offer whose answer was refused', e );
+            return;
+        }
+
+        if( this.closed ) return;
+
+        this.trace( 'the answer was refused: this side\'s offer rolled back, ICE restarted so the next answer may carry new credentials' );
+
+        await this.requestIceRestart();
+    }
+
+    private async requestIceRestart(): Promise<void> {
+        if( this.closed ) return;
+
         if( typeof this.pc.restartIce === 'function' ){
+            this.restartPending = true;
+            this.restartPendingAt = Date.now();
             this.pc.restartIce();
             return;
         }
@@ -2054,13 +2934,81 @@ export class P2PPeer {
         }, this.polite ? RENEW_POLITE_DELAY : 0 );
     }
 
+    // The receive hold at a stats pass (receive-hold.ts): the look goes to
+    // the ladder while a picture is being watched (connected, one expected,
+    // frames moving or freezing, the page in sight), a step it takes goes to
+    // the trace, and every receiver is held as the ladder says — checked
+    // every pass, so a receiver the peer gained since, a polite side's
+    // adopted section or a renegotiated one, is held as well.
+    private reviewReceiveHold( look: { freezes: number; frozenMs: number; lost: number; nacks: number; decoded: number; jitterMs: number } ): void {
+        if( this.closed || ! this.isConnected || receiveHoldOff() ) return;
+
+        const now = Date.now();
+        const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+        const watching = visible && this.expectedVideo.size > 0 && ( look.decoded > 0 || look.freezes > 0 );
+        const change = this.receiveHold.look( { at: now, watching, freezes: look.freezes, frozenMs: look.frozenMs, lost: look.lost, nacks: look.nacks, jitterMs: look.jitterMs } );
+
+        if( change ){
+            this.trace( 'receive hold ' + change.from + ' -> ' + change.to + 'ms, sound ' + soundHold( change.to ) + 'ms: ' + ( change.up
+                ? ( change.freezes ?? 0 ) + ' freezes (' + ( ( change.frozenMs ?? 0 ) / 1000 ).toFixed( 1 ) + 's) with ' + ( change.lost ?? 0 ) + ' lost, ' + ( change.nacks ?? 0 ) + ' asked again, jitter up to ' + Math.round( change.jitterMs ?? 0 ) + 'ms'
+                : Math.round( ( change.cleanMs ?? 0 ) / 1000 ) + 's without trouble' ) );
+        }
+
+        this.applyReceiveHold( this.receiveHold.ms );
+    }
+
+    // Sound is held only beside a picture it must keep up with: with the
+    // other side's camera and screen off, or an audio call, it plays as the
+    // browser would (null).
+    private applyReceiveHold( pictureMs: number ): void {
+        let held = false;
+        const sound = this.expectedVideo.size > 0 ? soundHold( pictureMs ) : null;
+
+        for( const [ source, transceiver ] of this.transceivers.entries() ){
+            const receiver = transceiver.receiver as RTCRtpReceiver & { jitterBufferTarget?: number | null };
+
+            if( ! ( 'jitterBufferTarget' in receiver ) ) continue;
+
+            const target = SOURCE_KIND[ source ] === 'video' ? pictureMs : sound;
+
+            held = true;
+
+            if( receiver.jitterBufferTarget === target ) continue;
+
+            try {
+                receiver.jitterBufferTarget = target;
+            } catch (e) {}
+        }
+
+        if( held && this.holdApplied === -1 ){
+            this.trace( 'receive hold: pictures ' + pictureMs + 'ms, sound ' + soundHold( pictureMs ) + 'ms' );
+        }
+
+        if( held ) this.holdApplied = pictureMs;
+    }
+
     // A local capture can change size on its own: a shared window being
     // resized, or a browser switching the shared surface. The scale in the
     // encoding was worked out from the old size, so it is redone when the
     // capture no longer matches.
     private reviewLocalSizes(): void {
+        // A peer that sends no view hints must still get the default size.
+        if( this.sharePreviewAt !== null ){
+            const age = Date.now() - this.sharePreviewAt;
+            if( age < 0 || age >= STATS_INTERVAL ){
+                this.sharePreviewAt = null;
+                this.applyWanted( 'screen_share' );
+            }
+        }
         for( const [ source, transceiver ] of this.transceivers.entries() ){
             if( SOURCE_KIND[ source ] !== 'video' ) continue;
+
+            const retry = this.videoShapeRefused.get( source );
+            if( retry ){
+                const elapsed = Date.now() - retry.at;
+                if( elapsed < 0 || elapsed >= retry.wait ) this.applyWanted( source );
+                continue;
+            }
 
             const track = transceiver.sender.track;
             const shaped = this.shapedFrom.get( source );
@@ -2080,6 +3028,17 @@ export class P2PPeer {
     private reviewCodecs( report: RTCStatsReport, byId: Map<string, any> ): void {
         const now = Date.now();
 
+        // Nothing is encoded or decoded before the connection is up, whatever
+        // the codec, so no verdict comes before it has been up a stats tick;
+        // the clocks run as before. A callee whose caller heard the relay
+        // late (bm_p2p_lag, 30 Oct 2026) wrote off H264 and then VP9 while
+        // the two were still connecting, and each write-off's offer crossed
+        // the caller's restart. Clocks that started at the connection moved a
+        // real write-off seconds later, onto an ICE restart the other side
+        // was making: Chrome answered its offer with new ICE credentials,
+        // which Firefox refuses.
+        const judging = this.isConnected && this.connectedAt > 0 && now - this.connectedAt >= STATS_INTERVAL;
+
         const watch = ( key: string, dead: boolean, ready: boolean, grace: number ): boolean => {
             if( ! dead ){
                 this.codecWatch.delete( key );
@@ -2097,7 +3056,7 @@ export class P2PPeer {
                 return false;
             }
 
-            return now - since > grace;
+            return judging && now - since > grace;
         };
 
         // Whether anything is actually arriving for this sender to encode.
@@ -2214,10 +3173,255 @@ export class P2PPeer {
         this.options.onCodecBroken( family, direction );
     }
 
+    // Keep the current limits. Neither a frozen Chrome estimate while ICE is
+    // down nor counters spanning a handover can tell us how the new path fits.
+    private interruptSending(): void {
+        this.widePasses = 0;
+        this.interruptShare();
+        this.micCeiling.interrupt();
+        this.pictureSize.interrupt();
+        this.lastOutbound.clear();
+        this.lastOutboundAt = 0;
+    }
+
+    private interruptShare(): void {
+        this.shareClearAt = null;
+        this.shareFitsAt = null;
+    }
+
+    // Whether a shared screen sent a picture since the last tick. With nothing
+    // to compare, right after a change of path, any it ever sent counts, but
+    // only while it has a track: a share that ended keeps its count.
+    private screenSending( screen: OutboundVideo | undefined ): boolean {
+        return !! screen && !! this.transceivers.get( 'screen_share' )?.sender.track
+            && screen.encoded > ( this.lastOutbound.get( 'screen_share' )?.encoded ?? 0 );
+    }
+
+    // The microphone's ceiling on a slow upload (mic-ceiling.ts), from this
+    // tick's estimate and whether any video went out since the last.
+    private reviewMicCeiling( now: number, estimate: number | null, outbound: Map<P2PSource, OutboundVideo>, reducedShare: boolean, voice?: VoiceSample ): void {
+        const videoSending = Array.from( outbound.entries() ).some( ( [ source, stream ] ) => stream.encoded > ( this.lastOutbound.get( source )?.encoded ?? 0 ) );
+
+        // Beside a picture that suffers on a line this narrow, the microphone
+        // comes down at once: at 64 it takes most of what there is.
+        const flow = this.cameraFlow( now, outbound );
+        const squeezed = estimate !== null && estimate < MIC_SQUEEZED_BELOW && !! flow && pictureSuffers( flow );
+
+        // Zero encodes can be the worst squeeze. A paused camera asks for
+        // no frames, so it still leaves the microphone alone.
+        const starved = squeezed && ( flow?.produced ?? 0 ) > 0;
+        if( ! this.micCeiling.review( now, estimate, videoSending || starved || reducedShare, squeezed || reducedShare ? 0 : undefined, voice ) ) return;
+
+        this.trace( 'microphone ceiling ' + kbps( this.micCeiling.bitrate ) + ': bwe out=' + kbps( estimate ) + ( videoSending ? '' : ', no video going out' ) );
+        this.applyWanted( 'microphone' );
+    }
+
+    // What the camera put out since the last tick; null with nothing to
+    // compare, or where the browser says it isn't the upload that limits it:
+    // a slow phone drops half its frames on any line.
+    private cameraFlow( now: number, outbound: Map<P2PSource, OutboundVideo> ): PictureFlow | null {
+        const camera = outbound.get( 'camera' );
+        const before = this.lastOutbound.get( 'camera' );
+
+        if( ! camera || ! before || camera.encoded < before.encoded || ! this.transceivers.get( 'camera' )?.sender.track ) return null;
+        // Chrome often reports 'none' once our smaller picture fits. A good
+        // reading then counts towards growing again, never towards a cut.
+        const recovering = this.pictureSize.lines > 0 && camera.limit === 'none';
+        if( ! recovering && camera.limit !== 'bandwidth' && camera.limit !== '?' ) return null;
+
+        const packets = camera.packets - before.packets;
+
+        const flow = {
+            produced: framesAsked( camera.produced !== null && before.produced !== null ? camera.produced - before.produced : null, this.cameraRate, now - this.lastOutboundAt ),
+            encoded: camera.encoded - before.encoded,
+            waitMs: camera.waited !== null && before.waited !== null && packets > 0 ? 1000 * ( camera.waited - before.waited ) / packets : null
+        };
+
+        return recovering && ( ! flow.encoded || ( flow.produced !== null && flow.produced <= 0 ) || pictureSuffers( flow ) ) ? null : flow;
+    }
+
+    // A tab can replace the camera before even the first two-second stats
+    // tick. A full-size keyframe then took 16–21 s to clear a 220 kbps link.
+    // The camera's cumulative queue is useful only at the start of the call.
+    private async startScreenSmall( track: MediaStreamTrack ): Promise<'reduced' | 'preview' | false> {
+        const age = Date.now() - this.connectStartedAt;
+        const mid = this.transceivers.get( 'camera' )?.mid;
+        if( age < 0 || age > SCREEN_START_WINDOW || mid == null || this.restarting || this.restartPending ) return false;
+        const connectedAt = this.connectedAt;
+
+        let timer: number | undefined;
+        try {
+            const settings = track.getSettings();
+            if( settings.displaySurface !== 'browser' || ! settings.height || settings.height < 720 ) return false;
+
+            // Never hold up sharing for a missing report. Do not feed this
+            // extra reading into the regular rate and recovery counters.
+            const report = await Promise.race( [
+                this.pc.getStats(),
+                new Promise<null>( resolve => { timer = window.setTimeout( () => resolve( null ), 100 ); } )
+            ] );
+            // A restart during setup can finish before any camera traffic.
+            // Check the current path, discarding a read across a handover.
+            if( ! report || this.connectedAt !== connectedAt || this.restarting || this.restartPending ) return false;
+            const pair = selectedPair( report );
+            const estimate = pair?.availableOutgoingBitrate;
+            if( ! pair?.id || ( this.lastOutboundAt >= connectedAt && this.uploadPair && pair.id !== this.uploadPair )
+                || ! Number.isFinite( estimate ) || estimate <= 0 || estimate >= SCREEN_PREVIEW_BELOW ) return false;
+
+            // Chrome can still show an ICE check in progress on the selected
+            // path. Count it only after payload has travelled both ways.
+            if( pair.state !== 'succeeded' && !( pair.state === 'in-progress' && pair.bytesSent > 0 && pair.bytesReceived > 0 ) ) return false;
+
+            // At 450–600 kbps the camera could fit yet repeated large
+            // keyframes froze a new tab for up to 18 s. Limit the preview
+            // until the viewer asks for a size. To hold the smaller size,
+            // require a full frame of queueing on a still narrower path.
+            let measured = false, queued = false;
+            report.forEach( ( s: any ) => {
+                if( s.type === 'outbound-rtp' && s.kind === 'video' && s.mid === mid
+                    && ( s.qualityLimitationReason === 'bandwidth' || s.qualityLimitationReason === 'none' )
+                    && s.framesEncoded > 0 && s.packetsSent >= 10 && Number.isFinite( s.totalPacketSendDelay ) && s.totalPacketSendDelay >= 0 ){
+                    measured = true;
+                    if( s.totalPacketSendDelay / s.packetsSent >= 1 / SCREEN_FRAMERATE ) queued = true;
+                }
+            } );
+            if( queued && estimate < SCREEN_SQUEEZED_BELOW ) return 'reduced';
+            return measured ? 'preview' : false;
+        } catch (e) {
+            return false;
+        } finally {
+            if( timer !== undefined ) window.clearTimeout( timer );
+        }
+    }
+
+    // A nearly stopped share can keep sending the same large frame for
+    // seconds. Leave the bitrate, frame rate and the relay's limit in place
+    // so that small frames can still tell us when the path has room again.
+    // Return whether the microphone needs to give this share room now.
+    private reviewShareSize( now: number, estimate: number | null, outbound: Map<P2PSource, OutboundVideo> ): boolean {
+        const track = this.transceivers.get( 'screen_share' )?.sender.track;
+        const screen = outbound.get( 'screen_share' );
+        const before = this.lastOutbound.get( 'screen_share' );
+        const elapsed = now - this.lastOutboundAt;
+        if( ! track || track.enabled === false || track.readyState === 'ended' || track.muted
+            || this.wanted.get( 'screen_share' ) === 0 || ! screen || ! before || screen.family !== before.family
+            || estimate === null || ! Number.isFinite( estimate ) || estimate <= 0 || elapsed < STATS_INTERVAL / 2 || elapsed > 2 * STATS_INTERVAL
+            || screen.encoded < before.encoded || screen.packets < before.packets || screen.waited === null || before.waited === null || screen.waited < before.waited ){
+            this.interruptShare();
+            return false;
+        }
+
+        const packets = screen.packets - before.packets;
+        const wait = packets ? ( screen.waited - before.waited ) / packets : null;
+        const frames = screen.encoded - before.encoded;
+        const made = screen.produced !== null && before.produced !== null ? screen.produced - before.produced : null;
+        if( this.smallShare ){
+            const measured = screen.limit === 'none' || screen.limit === 'bandwidth';
+            const clear = measured && frames > 0 && wait !== null && wait < SCREEN_QUEUED_S;
+            // A slide nobody changes has no new frames: that is no trouble,
+            // and a try waits for the next frame.
+            const still = measured && ! frames && made !== null && made <= 0;
+
+            if( estimate < SCREEN_SQUEEZED_BELOW || ( ! clear && ! still ) ) this.shareFitsAt = null;
+            else if( clear && this.shareFitsAt === null ) this.shareFitsAt = now;
+
+            if( ! clear || this.shareFitsAt === null || now - this.shareFitsAt < this.shareRetryWait ){
+                // Two fresh readings with a moving encoder. A missing report,
+                // a CPU limit or another jam starts the wait over.
+                if( estimate < MIC_BACK_AT || ! clear ){
+                    this.shareClearAt = null;
+                    // Keep protecting an active share if the smaller encoder
+                    // still drops every captured frame. Silence alone cannot
+                    // tell a paused presentation from an overloaded link.
+                    return ! frames && ( made ?? 0 ) > 0 && screen.limit === 'bandwidth' && estimate < SCREEN_SQUEEZED_BELOW;
+                }
+                if( this.shareClearAt === null ){
+                    this.shareClearAt = now;
+                    return false;
+                }
+                if( now - this.shareClearAt < STATS_INTERVAL * 0.9 ) return false;
+            }
+        } else {
+            if( estimate >= SCREEN_SQUEEZED_BELOW || screen.limit !== 'bandwidth' || trackHeight( track ) <= SCREEN_SQUEEZED_HEIGHT ) return false;
+            // A paused presentation can produce no new pictures while its last large frame drains.
+            if( made !== null && made <= 0 ) return false;
+            const rate = ( this.wanted.get( 'screen_share' ) ?? Infinity ) <= SCREEN_SMALL_HEIGHT ? SCREEN_SMALL_FRAMERATE : SCREEN_FRAMERATE;
+            const asked = framesAsked( made, rate, elapsed );
+            if( !( ( wait !== null && wait >= SCREEN_QUEUED_S ) || ( asked !== null && frames < asked / 2 ) ) ) return false;
+            // A slide change can queue one large frame among many small
+            // updates. Keep the text sharp while the encoder still makes
+            // three frames per second at a modest packet cost. A stall
+            // or a run of expensive frames needs the smaller picture.
+            if( frames * 1000 >= 3 * elapsed && packets > 0 && packets <= 12 * frames ) return false;
+        }
+
+        this.smallShare = ! this.smallShare;
+        this.interruptShare();
+        if( this.smallShare ){
+            const relapsed = this.shareLiftedAt !== null && now - this.shareLiftedAt <= SCREEN_RELAPSE_MS;
+            this.shareRetryWait = relapsed ? Math.min( 2 * this.shareRetryWait, SCREEN_RETRY_MAX_MS ) : SCREEN_RETRY_MS;
+            this.shareLiftedAt = null;
+        } else {
+            this.shareLiftedAt = now;
+        }
+        this.trace( 'screen ' + ( this.smallShare ? 'reduced' : 'restored' ) + ': bwe out=' + kbps( estimate ) );
+        this.applyWanted( 'screen_share' );
+        return this.smallShare;
+    }
+
+    // The camera's size on an upload that can't carry it (picture-size.ts).
+    // Not beside a shared screen, which the estimate is then mostly for: the
+    // browser shares the line out between the two, and a camera made small
+    // before would stay so for as long as the screen is shared.
+    private reviewPictureSize( now: number, estimate: number | null, outbound: Map<P2PSource, OutboundVideo> ): void {
+        const camera = outbound.get( 'camera' );
+        const flow = this.cameraFlow( now, outbound );
+
+        if( ! this.transceivers.get( 'camera' )?.sender.track || this.screenSending( outbound.get( 'screen_share' ) ) ){
+            this.pictureSize.reset();
+
+            if( this.pictureShrink > 1 ){
+                this.pictureShrink = 1;
+                this.applyWanted( 'camera' );
+            }
+
+            return;
+        }
+
+        if( ! camera || ! flow ){
+            this.pictureSize.interrupt();
+            return;
+        }
+
+        const changed = this.pictureSize.review( now, { ...flow, estimate: estimate === null ? null : estimate / 1000, lines: camera.lines } );
+        const most = this.pictureSize.lines;
+
+        // Measured from the size that goes out, and again once the browser has
+        // moved its own part of it, never from one the encoder has not come
+        // to yet.
+        const settled = camera.lines !== this.pictureShrunkFrom;
+        const tooSmall = settled && this.pictureShrink > 1 && most > 0 && camera.lines > 0 && camera.lines < most * 0.75;
+
+        if( ! changed && ! tooSmall ) return;
+
+        this.pictureShrink = shrinkFor( most, this.cameraScale, camera.lines );
+        this.pictureShrunkFrom = camera.lines;
+
+        this.trace( 'camera ' + ( most ? 'at most ' + most + ' lines' : 'back at its full size' ) + ': bwe out=' + kbps( estimate ) + ', was ' + camera.lines + ' lines, ' + flow.encoded + '/' + flow.produced + ' frames, waited ' + ( flow.waitMs === null ? '?' : Math.round( flow.waitMs ) ) + ' ms, scale ' + this.pictureShrink.toFixed( 2 ) );
+        this.applyWanted( 'camera' );
+    }
+
     private async collectStats(): Promise<void> {
         if( this.closed ) return;
 
+        for( const source of this.audioShapeRefused ) this.applyWanted( source );
+
         this.reviewLocalSizes();
+
+        if( this.restartPending && ! this.offerOut && Date.now() - this.restartPendingAt > RESTART_PENDING_MAX ){
+            this.trace( 'the restart\'s negotiation did not begin by itself, offering it' );
+            void this.negotiate();
+        }
 
         try {
             const report = await this.pc.getStats();
@@ -2268,6 +3472,7 @@ export class P2PPeer {
             // source the other side was asked to start over can be read from
             // both ends: frames encoded and packets sent.
             const outboundVideo = new Map<P2PSource, OutboundVideo>();
+            let speech: Omit<VoiceSample, 'rtt'> | undefined;
             // The bandwidth estimates on the selected pair: what this side
             // believes it may send, and what it tells the other side it may
             // receive. A picture that stops after a pause and comes back for
@@ -2275,6 +3480,10 @@ export class P2PPeer {
             // looks like, and these are the only numbers that show it.
             let bweOut: number | null = null;
             let bweIn: number | null = null;
+            // What the pictures this side expects did since the last look,
+            // for the receive hold: freezes, ms frozen, packets lost and
+            // asked again, frames decoded, and the most jitter of them.
+            const holdLook = { freezes: 0, frozenMs: 0, lost: 0, nacks: 0, decoded: 0, jitterMs: 0 };
 
             report.forEach( ( entry: any ) => {
                 if( entry.type === 'outbound-rtp' ){
@@ -2304,12 +3513,24 @@ export class P2PPeer {
                                 packets: Number( entry.packetsSent ?? 0 ),
                                 limit: typeof entry.qualityLimitationReason === 'string' ? entry.qualityLimitationReason : '?',
                                 target: reportedTarget( entry ),
+                                lines: Math.min( Number( entry.frameWidth ?? 0 ) || 0, Number( entry.frameHeight ?? 0 ) || 0 ),
+                                waited: typeof entry.totalPacketSendDelay === 'number' ? entry.totalPacketSendDelay : null,
                                 family: codecEntry && typeof codecEntry.mimeType === 'string' ? familyOf( codecEntry ) : null
                             } );
                         }
                     } else if( entry.kind === 'audio' ){
                         counters.outAudio += Number( entry.packetsSent ?? 0 );
 
+                        if( sources[ String( entry.mid ?? '' ) ] === 'microphone' ){
+                            const track = this.localTracks.get( 'microphone' );
+                            if( track?.readyState === 'live' && track.enabled && ! track.muted && entry.active !== false
+                                && ! this.localTracks.get( 'camera' ) && ! this.localTracks.get( 'screen_share' ) && ! this.localTracks.get( 'screen_share_audio' )
+                                && entry.id && Number.isFinite( entry.packetsSent ) ){
+                                const lost = byId.get( entry.remoteId )?.packetsLost;
+                                speech = { track, id: entry.id, remoteId: entry.remoteId, sent: entry.packetsSent,
+                                    lost: Number.isFinite( lost ) ? lost : null };
+                            }
+                        }
                         const codec = codecOf( entry );
 
                         if( codec ) codecs.audioSend = codec;
@@ -2343,6 +3564,28 @@ export class P2PPeer {
                                 nack: Number( entry.nackCount ?? 0 ),
                                 family: codecEntry && typeof codecEntry.mimeType === 'string' ? familyOf( codecEntry ) : null
                             } );
+
+                            if( this.expectedVideo.has( source ) ){
+                                const now = {
+                                    freezes: Number( entry.freezeCount ?? 0 ),
+                                    frozenMs: Number( entry.totalFreezesDuration ?? 0 ) * 1000,
+                                    lost: Number( entry.packetsLost ?? 0 ),
+                                    nacks: Number( entry.nackCount ?? 0 ),
+                                    decoded: frames
+                                };
+                                // A stream seen for the first time is its own
+                                // baseline: what it did before is not this look's.
+                                const seen = this.holdSeen.get( entry.id ) ?? now;
+
+                                holdLook.freezes += Math.max( 0, now.freezes - seen.freezes );
+                                holdLook.frozenMs += Math.max( 0, now.frozenMs - seen.frozenMs );
+                                holdLook.lost += Math.max( 0, now.lost - seen.lost );
+                                holdLook.nacks += Math.max( 0, now.nacks - seen.nacks );
+                                holdLook.decoded += Math.max( 0, now.decoded - seen.decoded );
+                                holdLook.jitterMs = Math.max( holdLook.jitterMs, Number( entry.jitter ?? 0 ) * 1000 );
+
+                                this.holdSeen.set( entry.id, now );
+                            }
                         }
                     } else if( entry.kind === 'audio' ){
                         counters.inAudio += Number( entry.packetsReceived ?? 0 );
@@ -2375,26 +3618,43 @@ export class P2PPeer {
                     const at = Number( entry.timestamp ?? 0 );
 
                     if( at > counters.remoteAt ) counters.remoteAt = at;
-                } else if( entry.type === 'candidate-pair' && entry.state === 'succeeded' && ( entry.selected || entry.nominated ) ){
-                    if( typeof entry.currentRoundTripTime === 'number' ){
-                        rtt = entry.currentRoundTripTime;
-                    }
-
-                    const local = byId.get( entry.localCandidateId );
-                    const remote = byId.get( entry.remoteCandidateId );
-
-                    if( typeof entry.availableOutgoingBitrate === 'number' ) bweOut = entry.availableOutgoingBitrate;
-                    if( typeof entry.availableIncomingBitrate === 'number' ) bweIn = entry.availableIncomingBitrate;
-
-                    candidatePair = {
-                        local: local ? local.candidateType ?? null : null,
-                        remote: remote ? remote.candidateType ?? null : null,
-                        protocol: local ? ( local.relayProtocol ?? local.protocol ?? null ) : null
-                    };
                 }
             } );
 
+            // The pair in use, not any pair once nominated (pair.ts).
+            const pair = selectedPair( report );
+
+            if( pair ){
+                if( typeof pair.currentRoundTripTime === 'number' ){
+                    rtt = pair.currentRoundTripTime;
+                }
+
+                const local = byId.get( pair.localCandidateId );
+                const remote = byId.get( pair.remoteCandidateId );
+
+                if( Number.isFinite( pair.availableOutgoingBitrate ) && pair.availableOutgoingBitrate >= 0 ) bweOut = pair.availableOutgoingBitrate;
+                if( typeof pair.availableIncomingBitrate === 'number' ) bweIn = pair.availableIncomingBitrate;
+
+                candidatePair = {
+                    local: local ? local.candidateType ?? null : null,
+                    remote: remote ? remote.candidateType ?? null : null,
+                    protocol: local ? ( local.relayProtocol ?? local.protocol ?? null ) : null
+                };
+            }
+
             const now = Date.now();
+
+            // The same report, for the quality reading the next pulse may
+            // carry: only while connected, which is when there is a call to
+            // tell of.
+            if( this.isConnected ) this.quality.tick( report, this.qualityScope( sources ), now );
+
+            // The same judge as a room's (mic-ceiling.ts), on the pair this
+            // pass read anyway.
+            if( pair && this.isConnected && this.uploadJam.review( jamReading( pair, now ) ) ){
+                this.trace( this.uploadJam.jammed ? 'upload jammed' : 'upload no longer jammed' );
+                this.options.onUploadJam?.( this.uploadJam.jammed );
+            }
 
             // The test switch holds this side's view of its inbound still
             // while the packets really do arrive, so the verdict and the
@@ -2455,8 +3715,28 @@ export class P2PPeer {
                 this.liftRelayOnly( 'the restarts are back' );
             }
 
+            // And a hold's release gives them back as often as ever again,
+            // once the connection has been as healthy since the last one.
+            if( this.holdRefreshes > 0 && ! this.held && this.isConnected && now - this.lastReleaseAt >= HEALTHY_RESET && now - this.troubleAt >= HEALTHY_RESET && ( now - this.inboundChangedAt < STALL_TIMEOUT || ! this.expectInbound ) ){
+                this.holdRefreshes = 0;
+            }
+
+            this.reviewReceiveHold( holdLook );
+
             this.bwe = { out: bweOut, in: bweIn };
-            this.lastOutbound = outboundVideo;
+            const gap = this.lastOutboundAt && ( now < this.lastOutboundAt || now - this.lastOutboundAt > 2 * STATS_INTERVAL );
+            if( ! this.isConnected || this.uploadPair !== pair?.id || gap ) this.interruptSending();
+            if( this.isConnected ){
+                // A moving share reduced to 270p has already shown the
+                // upload is full. Give it room on this same reading.
+                const reducedShare = this.reviewShareSize( now, bweOut, outboundVideo );
+                this.reviewMicCeiling( now, bweOut, outboundVideo, reducedShare,
+                    speech && pair?.id ? { ...speech, rtt } : undefined );
+                this.reviewPictureSize( now, bweOut, outboundVideo );
+                this.lastOutbound = outboundVideo;
+                this.lastOutboundAt = now;
+            }
+            this.reviewUpload( bweOut, pair?.id );
             this.reviewVideoSources( now, inboundVideo );
 
             // A source this side was asked to start over says what it has put
@@ -2511,6 +3791,21 @@ export class P2PPeer {
             this.stats = { bytesSent, bytesReceived, rtt, packetLoss, quality, candidatePair, restarts: this.restartsTotal, codecs, impl, counters };
             this.options.onStats( this.stats );
 
+            // The camera's ceiling follows the path: a relay on either side is
+            // our TURN server's traffic. A pass that names no pair (the path
+            // down for a moment) keeps what the last one said.
+            if( candidatePair ){
+                const relayed = candidatePair.local === 'relay' || candidatePair.remote === 'relay';
+
+                if( relayed !== this.relayed ){
+                    this.relayed = relayed;
+                    this.trace( 'camera ceiling ' + ( relayed ? CAMERA_RELAY_MAX_BITRATE : CAMERA_DIRECT_MAX_BITRATE ) / 1000 + 'k: ' + ( relayed ? 'relayed' : 'direct' ) );
+                    this.applyWanted( 'camera' );
+                    // The screen's own ceiling is the same on both; our limit on the relay is not.
+                    this.applyWanted( 'screen_share' );
+                }
+            }
+
             // A call that reports nothing moving is a call nobody can see, and
             // until now the only place the browser said so was a statistics
             // sheet nobody opens; the apps have written this line for a while,
@@ -2542,7 +3837,10 @@ export class P2PPeer {
                     ( video ? ' in[' + video + ']' : '' ) + ( sent ? ' out[' + sent + ']' : '' )
                 );
             }
-        } catch (e) {}
+        } catch {
+            // A gap cannot join two stretches of spare bandwidth.
+            this.interruptSending();
+        }
     }
 
     // The remote track a stats entry belongs to when the browser names the
@@ -2682,6 +3980,7 @@ export class P2PPeer {
 
         this.heldPrivateCandidates = [];
         this.pendingCandidates = [];
+        this.waitingOffer = null;
 
         if( this.statsTimer !== null ){
             window.clearInterval( this.statsTimer );

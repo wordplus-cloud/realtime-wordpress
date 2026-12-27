@@ -15,7 +15,7 @@
 //   dist/realtime-rooms-e2ee.worker.js   its worker that encrypts and decrypts every frame of an encrypted room,
 //                                              started only for one
 //   dist/realtime-streams.min.js      live streams (dist/script-streams.js: Easy Stream's engine),
-//                                              window.wordplusRealtimeStreams, loaded on a page's first stream
+//                                              window.wordplusRealtimeStreamEngine, loaded on a page's first stream
 //
 // And dist/THIRD-PARTY-NOTICES.txt: the licence of every package the scripts bundle, as rollup bundled them, and the
 // room client's licence and NOTICE. Every copy of the scripts carries it beside them. A bundled package without a
@@ -93,12 +93,12 @@ const pageConnector = { name: 'page-connector', resolveId( source ){
 }, load( id ){
     return id === '\0page-connector' ? 'export const realtime = ( ...args ) => globalThis.wordplusRealtimeClient.realtime( ...args );' : null;
 } };
-await bundle( 'dist/script-streams.js', 'dist/realtime-streams.min.js', 'wordplusRealtimeStreamsScript', 'live streams for the calls script, window.wordplusRealtimeStreams (Easy Stream\'s engine)', '', [ pageConnector ] );
+await bundle( 'dist/script-streams.js', 'dist/realtime-streams.min.js', 'wordplusRealtimeStreamsScript', 'live streams for the calls script, window.wordplusRealtimeStreamEngine (Easy Stream\'s engine)', '', [ pageConnector ] );
 
 // The mesh's room client as WordPlus Mesh builds it (@wordplus/rtc-client: livekit-client 2.23.0 with
 // vendor/rtc-client-2.23.0.patch), already minified, with its licence named: a modified Apache-2.0 client SDK,
 // whose NOTICE (upstream's and what we changed) is in the package.
-const MESH_CLIENT = 'wordplus-rtc-client-1.0.21';
+const MESH_CLIENT = 'wordplus-rtc-client-1.0.33';
 const MESH = '@wordplus/rtc-client ' + MESH_CLIENT.slice( 'wordplus-rtc-client-'.length );
 const umd = execFileSync( 'tar', [ '-xzOf', join( root, 'vendor', MESH_CLIENT + '.tgz' ), 'package/dist/rtc-client.umd.js' ], { maxBuffer: 16 << 20 } ).toString( 'utf8' );
 const rooms = '/*! @wordplus/realtime-client ' + version + ': the mesh\'s room client, ' + MESH_CLIENT + ' (WordPlus Mesh), window.WordPlusRTC. A modified client SDK, Apache License 2.0, Copyright 2021 LiveKit, Inc. */\n' + umd;

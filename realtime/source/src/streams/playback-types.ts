@@ -8,6 +8,8 @@ export interface PictureLayer {
     quality : LayerQuality;
     width : number;
     height : number;
+    // The most it takes, kbit/s, where its sender says.
+    kbps? : number;
 }
 
 export interface VideoIn {
@@ -41,6 +43,21 @@ export interface AudioIn {
     bufferMs : number;
     // The share of the sound the browser made up for what didn't come, over the last second.
     concealedPct : number;
+    // The share it played slower or faster than it came, over the last second, to grow or shrink its buffer: music
+    // stretched so warbles. Absent where the browser doesn't count it.
+    stretchedPct? : number;
+}
+
+// A picture or a sound that arrives, as VideoIn and AudioIn say it, and whose it is: the participant who sends it, and
+// which of theirs, as their camera beside the screen they share.
+export interface PictureIn extends VideoIn {
+    from : string;
+    source : 'camera' | 'screen';
+}
+
+export interface SoundIn extends AudioIn {
+    from : string;
+    source : 'microphone' | 'screen';
 }
 
 export interface TransportIn {
@@ -99,7 +116,15 @@ export interface VideoOut {
 }
 
 export interface AudioOut {
+    // Which sound: the microphone, or a shared screen's.
+    source : 'microphone' | 'screen';
     codec : string | null;
+    // Whether it goes in RED, each packet carrying the frame before (the sender's first codec: the statistics name the
+    // Opus inside), and its cap, in kbps. Null where the sender does not say.
+    red : boolean | null;
+    maxKbps : number | null;
+    // Whether viewers are offered it in two channels (the media server's record of the track), null where it does not say.
+    stereo : boolean | null;
     kbps : number;
     lossPct : number;
     jitterMs : number;
@@ -114,11 +139,13 @@ export interface TransportOut extends TransportIn {
     availableKbps : number | null;
 }
 
-// What a host sends (sending.ts measures it): every picture and the sound, and the way out.
+// What a host sends (sending.ts measures it): every picture and every sound, and the way out. `audio` is the microphone,
+// or the one sound out, as a view from before `sounds` reads it.
 export interface SendingStats {
     at : number;
     video : VideoOut[];
     audio : AudioOut | null;
+    sounds : AudioOut[];
     transport : TransportOut | null;
 }
 
@@ -126,7 +153,11 @@ export type PlaybackEventKind = 'joining' | 'joined' | 'first-frame' | 'stalled'
     | 'rejoined' | 'offline' | 'online' | 'quality' | 'error' | 'left' | 'published' | 'unpublished'
     // The picture too much for the connection (its share lost, or `paused` by the media server), then turned off here
     // and tried again (EasyStreamState's tooSlow).
-    | 'too-slow' | 'picture-off' | 'picture-retry';
+    | 'too-slow' | 'picture-off' | 'picture-retry'
+    // A viewer's hold on arrivals moved to the ms in its detail, by how its connection carries the stream (hold.ts).
+    | 'hold'
+    // A viewer in chunks moved to another origin, the host in its detail: the overflow's, or back to the nodes.
+    | 'moved';
 
 export interface PlaybackEvent {
     at : number;
@@ -145,12 +176,28 @@ export interface PlaybackSession {
     errors : number;
 }
 
+// A viewer watching in chunks (low-latency HLS over HTTPS): the host they come from (a node, or the overflow), how far
+// behind the newest point cut it plays, and how much is buffered ahead of the playhead, ms.
+export interface ChunksIn {
+    origin : string;
+    behindMs : number | null;
+    aheadMs : number;
+}
+
+// `video` is the picture with the most pixels and `audio` one sound, as a view from before `videos` and `sounds` reads
+// them. Those two hold every picture that plays and every sound, a shared screen's before the camera's and after the
+// microphone's, as a host's SendingStats have them.
 export interface PlaybackStats {
     at : number;
     server : MediaServer | null;
     video : VideoIn | null;
     audio : AudioIn | null;
+    videos : PictureIn[];
+    sounds : SoundIn[];
     transport : TransportIn | null;
+    // While watching in chunks, null over WebRTC. Then the picture's and the sound's loss, jitter, freezes and repairs
+    // are 0, as HTTPS has none to count, and their bufferMs is what is buffered ahead.
+    chunks? : ChunksIn | null;
     session : PlaybackSession;
     events : PlaybackEvent[];
 }

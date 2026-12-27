@@ -2,21 +2,23 @@ import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useM
 import {createPortal} from "react-dom";
 import {__} from "./i18n.ts";
 import type {EasyStreamClient} from "@wordplus/realtime-client/streams";
-import {AllInOne} from "./app.tsx";
+import {AllInOne, phoneClasses, tallStyle} from "./app.tsx";
+import {useKeyboardFit, useTyping} from "./keyboard.ts";
 import {themeClass, themeStyle, type Appearance} from "./appearance.ts";
 import {RoomBanner, RoomButton, RoomStage, type RoomControls} from "./better-messages.tsx";
 import {Chat, FullScreenRoom, RoomHomeContext, type RoomHome} from "./chat.tsx";
 import {EasyStreamProvider, chatReached, useStream} from "./context.tsx";
-import {InviteDialog} from "./controls.tsx";
+import {InviteDialog, onStageControls} from "./controls.tsx";
 import {ConfirmProvider} from "./dialog.tsx";
 import {ShortcutList} from "./shortcuts.tsx";
 import {HostNote} from "./host-note.tsx";
-import {Info, type InfoShows} from "./info.tsx";
-import {PlayerProvider, usePlayer, useShortcuts, WithAppearance, type StreamTexts} from "./player.tsx";
+import {detailsHidden, Info, inPlayer, showsPicture, type InfoShows} from "./info.tsx";
+import {PlayerProvider, usePlayer, useShortcuts, WithAppearance, type Player, type StreamTexts} from "./player.tsx";
 import {Stage} from "./stage.tsx";
 import {Studio} from "./studio.tsx";
 import {StudioPage, type StudioPageOptions} from "./studio-page.tsx";
 import type {StreamSession} from "./sessions.ts";
+import type {StreamRecording, StreamReplay} from "./recording.tsx";
 
 // One stream's parts, each where the site put it on the page: the player, the chat, the studio, the stream's
 // details, or the stream in one piece (`all`), and the admin's studio page. They are one React tree, rendered
@@ -76,13 +78,26 @@ export interface EasyStreamPartsProps {
     guests? : boolean;
     chat? : boolean;
     appearance? : Appearance;
+    // Drawn as on a phone whatever the screen, a settings page's preview of one (EasyStreamAppProps).
+    phone? : boolean;
+    // Drawn as in the player's full screen, in its place, a settings page's preview of it (EasyStreamAppProps).
+    fullscreen? : boolean;
     studioUrl? : string;
     // Where the site is connected to the cloud, for a host whose page is unconnected (the WordPress plugin's Licence page).
     connectUrl? : string;
     // The stream's Better Messages chat room, where that is its chat: Better Messages' placeholder for it.
     room? : string;
+    // The room takes only members, and this visitor isn't logged in: the chat asks them to log in.
+    roomLogin? : boolean;
+    // How far behind live its viewers watch, in seconds: as near as their connection allows without it. With `onDelay`,
+    // which saves another with the stream, its host chooses it in the studio (DelayChoice).
+    delay? : number;
+    onDelay? : ( seconds : number ) => Promise<unknown>;
     // The stream's own words in place of the player's.
     texts? : StreamTexts;
+    // Its recording, where the page records streams, and a recording of it to play once it has ended (recording.tsx).
+    recording? : StreamRecording;
+    replay? : StreamReplay;
     // Start the client on mount and stop it on unmount (default true).
     manage? : boolean;
 }
@@ -97,26 +112,42 @@ interface Group {
     setPlayer : ( element : HTMLElement | null ) => void;
     // The ready layout the player and the chat are in together (the Live stream block's), whose chat the player hides.
     layout : Element | null;
+    // The ready layout the player is in, with or without the chat, whose details the site may put above it.
+    frame : Element | null;
 }
 
-const GroupContext = createContext<Group>( { names: new Set(), dialogs: null, guests: false, chat: true, player: null, setPlayer: () => {}, layout: null } );
+const GroupContext = createContext<Group>( { names: new Set(), dialogs: null, guests: false, chat: true, player: null, setPlayer: () => {}, layout: null, frame: null } );
 
 const useGroup = () => useContext( GroupContext );
 
-// A chat beside the player is at least this tall, however small the player.
+// A chat beside the player is at least this tall, however small the player. A picture joined to the chat is too where
+// the window has room (the stylesheet's `wplus-live-stream-layout--joined`), the chat as tall as the picture.
 const CHAT_MIN_PX = 360;
 const CHAT_HEIGHT = [ 240, 1200 ];
 // Where the picture follows the page down while live (`sticky`): a phone's width.
 const NARROW = '(max-width: 600px)';
 
+// On a phone where the site puts the chat over the picture (Appearance.chatPhone `over`): the light chat is the player
+// part's on the page too, over the lower part of a tall player, and the page's chat block steps aside meanwhile. A Better
+// Messages room stays in its place on the page, over the picture in the full screen alone: its dark look there is Better
+// Messages' own for the whole page.
+const chatOverPage = ( player : Player ) : boolean =>
+    player.phoneOver && ! player.room && player.hasChat && ! player.chatHidden && ! player.fullscreen;
+
+// Where the site joins the chat to the player on this screen (onScreen()'s chatJoined), a ready layout holding both joins
+// them too: the chat against the picture, beside it or under it, as in one piece.
+const chatJoined = ( player : Player, layout : Element | null ) : boolean =>
+    layout !== null && ( player.appearance.chatJoined === true || player.appearance.chat === 'attached' || player.appearance.chat === 'over' );
+
 // A part's own theme root: the site's colours and type, as every part of the stream has them.
 function PartRoot( props : { name : PartName | 'dialogs', className? : string, style? : CSSProperties, rootRef? : Ref<HTMLDivElement>, onKeyDown? : ( event : KeyboardEvent ) => void, children : ReactNode } ){
-    const { appearance, videoShape } = usePlayer();
+    const player = usePlayer();
+    const { appearance, videoShape } = player;
 
     return (
         <div
             ref={ props.rootRef }
-            className={ themeClass( appearance, videoShape ) + ' estream-part estream-part--' + props.name + ( props.className ? ' ' + props.className : '' ) }
+            className={ themeClass( appearance, videoShape ) + phoneClasses( player ) + ' wplus-live-stream-part wplus-live-stream-part--' + props.name + ( props.className ? ' ' + props.className : '' ) }
             style={ { ...themeStyle( appearance ), ...props.style } }
             onKeyDown={ props.onKeyDown }
         >
@@ -166,18 +197,61 @@ function PlayerPart( props : { options : PartOptions } ){
     const group = useGroup();
     const shortcuts = useShortcuts( player );
     const holder = useRef<HTMLDivElement | null>( null );
-    const floating = useFloating( holder, Boolean( props.options.sticky ) && state.stream?.state === 'live' && ! player.fullscreen && ! player.preview );
-    // In full screen the chat is the player's own, beside the picture.
-    const chat = player.hasChat && player.fullscreen && ! player.chatHidden;
+    const overPage = chatOverPage( player );
+    // A tall player with the chat over it stays in its place: it is most of the screen already.
+    const floating = useFloating( holder, Boolean( props.options.sticky ) && state.stream?.state === 'live' && ! player.fullscreen && ! player.preview && ! overPage );
+    // In full screen the chat is the player's own, beside the picture, or over it where the site puts it there for this
+    // screen, a computer's or a phone's (onScreen()); and on a phone's page too where it is over the picture there, over
+    // the lower part of a tall player (chatOverPage).
+    const chat = player.hasChat && ! player.chatHidden && ( player.fullscreen || overPage );
+    const onPicture = chat && player.appearance.chat === 'over' && ( overPage || player.fullscreen );
     const { setPlayer, layout } = group;
+    // Typing on a phone, the keyboard up: what stays in sight above it (keyboard.ts).
+    const root = player.root as RefObject<HTMLElement | null>;
+    const typing = useTyping( root, player.phone );
+    const fit = useKeyboardFit( typing, {
+        fullscreen: player.fullscreen,
+        tall: onPicture && overPage,
+        stage: () => root.current?.querySelector<HTMLElement>( '.wplus-live-stream-stage' ) ?? null,
+        side: () => root.current?.querySelector<HTMLElement>( '.wplus-live-stream-app__side' ) ?? null
+    } );
 
-    // Hidden from the player, the chat of its ready layout leaves the player the layout's width, kept on the page (a
-    // Better Messages room stays mounted) for when it shows again.
+    // Hidden from the player, or the player's own over the picture, the chat of its ready layout leaves the player the
+    // layout's width, kept on the page (a Better Messages room stays mounted) for when it shows again.
+    const away = player.chatHidden || overPage;
     useEffect( () => {
         if( ! layout ) return;
-        layout.classList.toggle( 'estream-layout--no-chat', player.chatHidden );
-        return () => layout.classList.remove( 'estream-layout--no-chat' );
-    }, [ layout, player.chatHidden ] );
+        layout.classList.toggle( 'wplus-live-stream-layout--no-chat', away );
+        return () => layout.classList.remove( 'wplus-live-stream-layout--no-chat' );
+    }, [ layout, away ] );
+
+    const joined = chatJoined( player, layout ) && ! away;
+    useEffect( () => {
+        if( ! layout ) return;
+        layout.classList.toggle( 'wplus-live-stream-layout--joined', joined );
+        return () => layout.classList.remove( 'wplus-live-stream-layout--joined' );
+    }, [ layout, joined ] );
+
+    // The details above the player and the chat, where the site puts them there on this screen (onScreen()): the ready
+    // layout's details first, across its columns.
+    const { frame } = group;
+    const above = player.appearance.details === 'above';
+    useEffect( () => {
+        if( ! frame ) return;
+        frame.classList.toggle( 'wplus-live-stream-layout--details-above', above );
+        return () => frame.classList.remove( 'wplus-live-stream-layout--details-above' );
+    }, [ frame, above ] );
+
+    // Joined with the chat away, the column of the player still gives its parts to the layout's grid (_chat-layouts.scss),
+    // as joined, and as with the details above, which do so either way. A column whose display changed with the chat
+    // rebuilt the box of everything in it, the picture's too, which Safari showed black until its next frame: the
+    // picture blinked on an iPhone at every Hide chat and Show chat.
+    const joinedAway = chatJoined( player, layout ) && away && ! above;
+    useEffect( () => {
+        if( ! layout ) return;
+        layout.classList.toggle( 'wplus-live-stream-layout--joined-away', joinedAway );
+        return () => layout.classList.remove( 'wplus-live-stream-layout--joined-away' );
+    }, [ layout, joinedAway ] );
 
     const place = useCallback( ( element : HTMLDivElement | null ) => {
         holder.current = element;
@@ -185,18 +259,19 @@ function PlayerPart( props : { options : PartOptions } ){
     }, [ setPlayer ] );
 
     return (
-        <div ref={ place } className="estream-part-place" style={ floating ? { height: floating + 'px' } : undefined }>
+        <div ref={ place } className="wplus-live-stream-part-place" style={ floating ? { height: floating + 'px' } : undefined }>
             <PartRoot
                 name="player"
                 rootRef={ player.root as RefObject<HTMLDivElement | null> }
-                className={ ( player.fullscreen ? 'estream-theme--full' : '' ) + ( floating ? ' estream-part--floating' : '' ) }
+                className={ ( player.fullscreen ? 'wplus-live-stream-theme--full' : '' ) + ( onPicture ? ' wplus-live-stream-theme--chat-on-picture' : '' ) + ( floating ? ' wplus-live-stream-part--floating' : '' ) }
+                style={ tallStyle( fit ) }
                 onKeyDown={ shortcuts }
             >
                 <PartsHostNote />
-                <div className="estream-shell">
-                    <div className={ 'estream-app estream-app--player' + ( chat ? '' : ' estream-app--no-chat' ) }>
-                        <div className="estream-app__main"><Stage studio={ state.you?.role === 'host' && group.names.has( 'studio' ) } /></div>
-                        { chat && <aside className="estream-app__side">{ player.room ? <FullScreenRoom markup={ player.room } /> : <Chat /> }</aside> }
+                <div className={ fit.shellClass } style={ fit.shellStyle }>
+                    <div className={ 'wplus-live-stream-app wplus-live-stream-app--player' + ( chat ? '' : ' wplus-live-stream-app--no-chat' ) }>
+                        <div className="wplus-live-stream-app__main"><Stage studio={ state.you?.role === 'host' && group.names.has( 'studio' ) } /></div>
+                        { chat && <aside className="wplus-live-stream-app__side">{ player.room ? <FullScreenRoom markup={ player.room } /> : <Chat /> }</aside> }
                     </div>
                 </div>
             </PartRoot>
@@ -205,14 +280,15 @@ function PlayerPart( props : { options : PartOptions } ){
 }
 
 // As tall as the player when it sits beside it (neither over nor under it), at least CHAT_MIN_PX; 0 otherwise, for
-// the site's chat height.
-function useBesideHeight( box : RefObject<HTMLElement | null>, player : HTMLElement | null, on : boolean ) : number {
-    const [ height, setHeight ] = useState( 0 );
+// the site's chat height. Joined to it (chatJoined), as tall as its picture and level with it (`top`), below what
+// the player shows a host over the picture.
+function useBesideHeight( box : RefObject<HTMLElement | null>, player : HTMLElement | null, on : boolean, joined : boolean ) : { height : number, top : number } {
+    const [ size, setSize ] = useState( { height: 0, top: 0 } );
 
     useLayoutEffect( () => {
         const chat = box.current;
         if( ! on || ! chat || ! player ){
-            setHeight( 0 );
+            setSize( { height: 0, top: 0 } );
             return;
         }
 
@@ -220,7 +296,13 @@ function useBesideHeight( box : RefObject<HTMLElement | null>, player : HTMLElem
             const a = player.getBoundingClientRect();
             const b = chat.getBoundingClientRect();
             const beside = b.left >= a.right - 1 || b.right <= a.left + 1;
-            setHeight( beside && a.height > 0 ? Math.max( CHAT_MIN_PX, Math.round( a.height ) ) : 0 );
+            const stage = joined ? player.querySelector( '.wplus-live-stream-stage' )?.getBoundingClientRect() : undefined;
+            const picture = stage && stage.height > 0 ? stage : null;
+            // Joined, the picture's own height: the stylesheet keeps it at least CHAT_MIN_PX where the window has room.
+            const tall = picture ? Math.round( picture.height ) : Math.max( CHAT_MIN_PX, Math.round( a.height ) );
+            const height = beside && a.height > 0 ? tall : 0;
+            const top = height > 0 && picture ? Math.max( 0, Math.round( picture.top - a.top ) ) : 0;
+            setSize( ( was ) => was.height === height && was.top === top ? was : { height, top } );
         };
 
         measure();
@@ -232,14 +314,14 @@ function useBesideHeight( box : RefObject<HTMLElement | null>, player : HTMLElem
             observer?.disconnect();
             window.removeEventListener( 'resize', measure );
         };
-    }, [ box, player, on ] );
+    }, [ box, player, on, joined ] );
 
-    return height;
+    return size;
 }
 
 // What a chat part's place on the page carries while the player hides the chat (its Hide chat), which hides the place,
 // and the block it is the whole of, kept on the page unseen (a Better Messages room stays mounted).
-const CHAT_HIDDEN = 'data-estream-chat-hidden';
+const CHAT_HIDDEN = 'data-wplus-live-stream-chat-hidden';
 
 function ChatPart( props : { options : PartOptions, element : Element } ){
     const group = useGroup();
@@ -247,20 +329,26 @@ function ChatPart( props : { options : PartOptions, element : Element } ){
     const box = useRef<HTMLDivElement | null>( null );
     const asked = props.options.height;
     const fixed = typeof asked === 'number' && asked > 0 ? Math.min( CHAT_HEIGHT[1]!, Math.max( CHAT_HEIGHT[0]!, Math.round( asked ) ) ) : 0;
-    const beside = useBesideHeight( box, group.player, fixed === 0 );
-    const height = fixed || beside;
+    const beside = useBesideHeight( box, group.player, fixed === 0, chatJoined( player, group.layout ) && ! player.fullscreen );
+    const height = fixed || beside.height;
     const { element } = props;
 
+    // Away while the player hides the chat, or shows it over its picture on a phone (chatOverPage).
+    const away = player.chatHidden || chatOverPage( player );
     useEffect( () => {
-        element.toggleAttribute( CHAT_HIDDEN, player.chatHidden );
+        element.toggleAttribute( CHAT_HIDDEN, away );
         return () => element.removeAttribute( CHAT_HIDDEN );
-    }, [ element, player.chatHidden ] );
+    }, [ element, away ] );
+
+    // Typing in it on a phone, the keyboard up: its field just above the keyboard, the newest messages over it.
+    const typing = useTyping( box as RefObject<HTMLElement | null>, player.phone );
+    useKeyboardFit( typing, { fullscreen: false, tall: false, stage: () => null, side: () => box.current } );
 
     // A stream without chat has none to show.
     if( ! group.chat ) return null;
 
     return (
-        <PartRoot name="chat" rootRef={ box } className={ height ? 'estream-part--sized' : '' } style={ height ? { height: height + 'px' } : undefined }>
+        <PartRoot name="chat" rootRef={ box } className={ height ? 'wplus-live-stream-part--sized' : '' } style={ height ? { height: height + 'px', marginTop: fixed ? undefined : beside.top || undefined } : undefined }>
             <Chat home />
         </PartRoot>
     );
@@ -274,8 +362,14 @@ function StudioPart(){
     return <PartRoot name="studio"><Studio /></PartRoot>;
 }
 
+// The details in the player, or none, leave nothing here but what a viewer does on stage (Info), and nothing at all without it:
+// the stylesheet takes an empty place out of its layout.
 function DetailsPart( props : { options : PartOptions } ){
     const group = useGroup();
+    const state = useStream();
+    const player = usePlayer();
+
+    if( ( detailsHidden( player ) || inPlayer( player, showsPicture( state, player ) ) ) && ( state.you?.role === 'host' || props.options.show?.actions === false || ! onStageControls( state, group.guests ) ) ) return null;
 
     return <PartRoot name="details"><Info guests={ group.guests } show={ props.options.show } /></PartRoot>;
 }
@@ -289,7 +383,7 @@ function StudioPagePart( props : { options : PartOptions } ){
     if( state.status === 'ready' && state.you?.role !== 'host' ){
         return (
             <PartRoot name="studio-page">
-                <p className="estream-studio-page__refused">{ __( 'Only the hosts of the stream can go live from here.', 'wordplus-live-stream' ) }</p>
+                <p className="wplus-live-stream-studio-page__refused">{ __( 'Only the hosts of the stream can go live from here.', 'wordplus-live-stream' ) }</p>
             </PartRoot>
         );
     }
@@ -360,7 +454,6 @@ function Parts( props : EasyStreamPartsProps ){
     const state = useStream();
     const root = useRef<HTMLElement | null>( null );
     const [ player, setPlayer ] = useState<HTMLElement | null>( null );
-    const appearance = useMemo( () => props.appearance ?? {}, [ props.appearance ] );
     const guests = props.guests ?? false;
     const chat = props.chat ?? true;
     const apart = props.parts.filter( ( p ) => p.name !== 'all' );
@@ -370,11 +463,18 @@ function Parts( props : EasyStreamPartsProps ){
 
     // The player and the chat in one of the Live stream block's ready layouts: the element holding both, one block,
     // whose player shows and hides its chat as the stream in one piece does.
-    const layoutOf = ( name : PartName ) => apart.find( ( p ) => p.name === name )?.element.closest( '.estream-layout' ) ?? null;
+    const layoutOf = ( name : PartName ) => apart.find( ( p ) => p.name === name )?.element.closest( '.wplus-live-stream-layout' ) ?? null;
     const shared = layoutOf( 'player' );
     const layout = chat && shared !== null && shared === layoutOf( 'chat' ) ? shared : null;
+    // Details the page put where it likes, a block of their own outside the player's ready layout, stay there as they
+    // are: the site's place for the details is the ready layouts' and the stream in one piece's.
+    const ownDetails = names.has( 'details' ) && ( shared === null || layoutOf( 'details' ) !== shared );
+    const appearance = useMemo( () => {
+        const site = props.appearance ?? {};
+        return ownDetails && site.details !== 'below' ? { ...site, details: 'below' as const } : site;
+    }, [ props.appearance, ownDetails ] );
 
-    const group = useMemo<Group>( () => ( { names, dialogs: props.dialogs, guests, chat, player, setPlayer, layout } ), [ names, props.dialogs, guests, chat, player, layout ] );
+    const group = useMemo<Group>( () => ( { names, dialogs: props.dialogs, guests, chat, player, setPlayer, layout, frame: shared } ), [ names, props.dialogs, guests, chat, player, layout, shared ] );
     // The player's own chat, in its full screen: the light chat, or the stream's Better Messages room, which the chat
     // part keeps on the page (roomHome) and the full screen borrows while it shows.
     const playerChat = chat && chatReached( state ) && names.has( 'player' );
@@ -398,7 +498,14 @@ function Parts( props : EasyStreamPartsProps ){
                     studioUrl={ props.studioUrl }
                     connectUrl={ props.connectUrl }
                     room={ props.room }
+                    roomLogin={ props.roomLogin }
                     texts={ props.texts }
+                    delay={ props.delay }
+                    onDelay={ props.onDelay }
+                    recording={ props.recording }
+                    replay={ props.replay }
+                    phone={ props.phone }
+                    fullscreen={ props.fullscreen }
                     studioHere={ names.has( 'studio' ) || names.has( 'studio-page' ) }
                 />,
                 p.element,
@@ -421,9 +528,16 @@ function Parts( props : EasyStreamPartsProps ){
                     studioUrl={ props.studioUrl }
                     connectUrl={ props.connectUrl }
                     room={ props.room }
+                    roomLogin={ props.roomLogin }
                     texts={ props.texts }
+                    delay={ props.delay }
+                    onDelay={ props.onDelay }
+                    recording={ props.recording }
+                    replay={ props.replay }
                     chat={ playerChat }
                     chatBeside={ names.has( 'chat' ) }
+                    phone={ props.phone }
+                    fullscreen={ props.fullscreen }
                 >
                     <GroupContext.Provider value={ group }>
                         <RoomHomeContext.Provider value={ roomHome }>

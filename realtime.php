@@ -29,7 +29,7 @@ if ( ! isset( $GLOBALS['wordplus_realtime_sdk_copies'] ) || ! is_array( $GLOBALS
 	$GLOBALS['wordplus_realtime_sdk_copies'] = array();
 }
 
-$GLOBALS['wordplus_realtime_sdk_copies'][ __DIR__ ] = '1.0.2';
+$GLOBALS['wordplus_realtime_sdk_copies'][ __DIR__ ] = '1.1.0';
 
 if ( ! function_exists( 'wordplus_realtime' ) ) {
 	/**
@@ -69,4 +69,21 @@ if ( ! function_exists( 'wordplus_realtime' ) ) {
 	add_action( 'admin_post_wordplus_realtime_connect', static function () {
 		wordplus_realtime()->connect()->callback();
 	} );
+
+	// The site's events, pulled by WordPress's cron rather than sent to it one request each (WordPlus_Realtime::pull()).
+	add_filter( 'cron_schedules', static function ( $schedules ) {
+		$schedules['wordplus_realtime_minute'] = array( 'interval' => 60, 'display' => 'Every minute' );
+
+		return $schedules;
+	} );
+
+	add_action( 'wordplus_realtime_pull', static function () {
+		wordplus_realtime()->pull();
+	} );
+
+	add_action( 'init', static function () {
+		if ( false === wp_next_scheduled( 'wordplus_realtime_pull' ) ) {
+			wordplus_realtime()->schedule_pull();
+		}
+	}, 99 );
 }

@@ -26,6 +26,15 @@ export function issuerOf(jwt: string): string {
     return typeof iss === 'string' ? iss : '';
 }
 
+/** The site's caps on what a host sends, as a grant names them (its `q` and `d`). */
+export type GrantCaps = { q?: '720p' | '1080p' | '1440p', d?: 'standard' };
+
+/** The caps a grant names, each only where it is one the protocol has. */
+export function capsIn(jwt: string): GrantCaps {
+    const { q, d } = claimsOf(jwt);
+    return { ...(q === '720p' || q === '1080p' || q === '1440p' ? { q } : {}), ...(d === 'standard' ? { d } : {}) };
+}
+
 /** The avatar a grant gives its person (an https address), or null. */
 export function avatarIn(jwt: string): string | null {
     const avatar = claimsOf(jwt).avatar;

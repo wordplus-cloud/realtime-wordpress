@@ -1,0 +1,82 @@
+{
+  "Form error\u0004A file did not go up, add it again": "קובץ לא הועלה, יש להוסיף אותו שוב",
+  "Form error\u0004Add at most %d file": [
+    "יש להוסיף לכל היותר קובץ %d",
+    "יש להוסיף לכל היותר %d קבצים"
+  ],
+  "Form error\u0004Check the address of the website": "יש לבדוק את כתובת האתר",
+  "Form error\u0004Check the address, it does not look like an email": "יש לבדוק את הכתובת, היא לא נראית כמו דוא״ל",
+  "Form error\u0004Check the number, with its country code if it is not local": "יש לבדוק את המספר, עם קידומת המדינה אם אינו מקומי",
+  "Form error\u0004Check the postcode": "יש לבדוק את המיקוד",
+  "Form error\u0004Choose a day": "יש לבחור יום",
+  "Form error\u0004Choose a number on the scale": "יש לבחור מספר בסולם",
+  "Form error\u0004Choose a rating": "יש לבחור דירוג",
+  "Form error\u0004Choose a time": "יש לבחור שעה",
+  "Form error\u0004Choose at least %d answer": [
+    "יש לבחור לפחות תשובה %d",
+    "יש לבחור לפחות %d תשובות"
+  ],
+  "Form error\u0004Choose at most %d answer": [
+    "יש לבחור לכל היותר תשובה %d",
+    "יש לבחור לכל היותר %d תשובות"
+  ],
+  "Form error\u0004Choose one of the answers": "יש לבחור אחת מהתשובות",
+  "Form error\u0004Use letters only": "יש להשתמש באותיות בלבד",
+  "Form error\u0004Use numbers only": "יש להשתמש בספרות בלבד",
+  "Form error\u0004Write a number": "יש לכתוב מספר",
+  "Form error\u0004Write at least %d character": [
+    "יש לכתוב לפחות תו %d",
+    "יש לכתוב לפחות %d תווים"
+  ],
+  "Form error\u0004Write at most %d character": [
+    "יש לכתוב לכל היותר תו %d",
+    "יש לכתוב לכל היותר %d תווים"
+  ],
+  "Form error: a box to agree to, not ticked\u0004Agree to send": "יש לאשר כדי לשלוח",
+  "Form error: a choice, none picked\u0004Choose an answer": "יש לבחור תשובה",
+  "Form error: a field left empty\u0004Fill this in": "יש למלא שדה זה",
+  "Form error: a field of files, none added\u0004Add a file": "יש להוסיף קובץ",
+  "Form error: a number over the highest\u0004The highest is %s": "הערך הגבוה ביותר הוא %s",
+  "Form error: a number under the lowest\u0004The lowest is %s": "הערך הנמוך ביותר הוא %s",
+  "Form error: an answer not in the shape asked\u0004Check how this is written": "יש לבדוק איך זה כתוב",
+  "Form error: any other\u0004Check this answer": "יש לבדוק תשובה זו",
+  "Form errors: a box to agree to, in the summary\u0004Agreement": "הסכמה",
+  "Form errors: their summary\u0004%d answer needs a look before sending": [
+    "תשובה %d דורשת בדיקה לפני השליחה",
+    "%d תשובות דורשות בדיקה לפני השליחה"
+  ],
+  "Form field of a country\u0004Choose a country": "בחירת מדינה",
+  "Form field of a name\u0004First name": "שם פרטי",
+  "Form field of a name\u0004Last name": "שם משפחה",
+  "Form field of a rating\u0004%1$d star of %2$d": [
+    "כוכב %1$d מתוך %2$d",
+    "%1$d כוכבים מתוך %2$d"
+  ],
+  "Form field of an address\u0004City": "עיר",
+  "Form field of an address\u0004Country": "מדינה",
+  "Form field of an address\u0004County": "מחוז",
+  "Form field of an address\u0004Postal code": "מיקוד",
+  "Form field of an address\u0004Postcode": "מיקוד",
+  "Form field of an address\u0004Province": "מחוז",
+  "Form field of an address\u0004Region": "אזור",
+  "Form field of an address\u0004State": "מדינה",
+  "Form field of an address\u0004Street and number": "רחוב ומספר",
+  "Form field of an address\u0004ZIP code": "מיקוד",
+  "Form field of many answers\u0004Search the answers": "חיפוש בתשובות",
+  "Form field of many answers: how many are ticked\u0004%d chosen": [
+    "%d נבחרה",
+    "%d נבחרו"
+  ],
+  "Form field of many answers: the search found none\u0004No answers match": "אין תשובות מתאימות",
+  "Form field: the answer Other of a choice, with a line to type\u0004Other": "אחר",
+  "Form field: the first line of a dropdown\u0004Choose one": "יש לבחור",
+  "Form field: the line of the answer Other\u0004Other, in your words": "אחר, במילים שלך",
+  "Form field: the line of the answer Other, before anything is typed\u0004Your answer": "התשובה שלך",
+  "Form steps\u0004Last step": "שלב אחרון",
+  "Form steps\u0004Step %1$d of %2$d": "שלב %1$d מתוך %2$d",
+  "Form steps: the name of the next page\u0004Next: %s": "הבא: %s",
+  "Form: after sending\u0004Thank you, we have your answers": "תודה, התשובות שלך התקבלו",
+  "Form: the button that sends it\u0004Send": "שליחה",
+  "Form: the button to the next page\u0004Next": "הבא",
+  "Form: the button to the page before\u0004Back": "חזרה"
+}

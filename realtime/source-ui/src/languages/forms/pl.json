@@ -1,0 +1,90 @@
+{
+  "Form error\u0004A file did not go up, add it again": "Plik nie został przesłany, dodaj go ponownie",
+  "Form error\u0004Add at most %d file": [
+    "Dodaj najwyżej %d plik",
+    "Dodaj najwyżej %d pliki",
+    "Dodaj najwyżej %d plików"
+  ],
+  "Form error\u0004Check the address of the website": "Sprawdź adres strony internetowej",
+  "Form error\u0004Check the address, it does not look like an email": "Sprawdź adres, nie wygląda na adres e-mail",
+  "Form error\u0004Check the number, with its country code if it is not local": "Sprawdź numer, z kierunkowym kraju, jeśli nie jest lokalny",
+  "Form error\u0004Check the postcode": "Sprawdź kod pocztowy",
+  "Form error\u0004Choose a day": "Wybierz dzień",
+  "Form error\u0004Choose a number on the scale": "Wybierz liczbę na skali",
+  "Form error\u0004Choose a rating": "Wybierz ocenę",
+  "Form error\u0004Choose a time": "Wybierz godzinę",
+  "Form error\u0004Choose at least %d answer": [
+    "Wybierz co najmniej %d odpowiedź",
+    "Wybierz co najmniej %d odpowiedzi",
+    "Wybierz co najmniej %d odpowiedzi"
+  ],
+  "Form error\u0004Choose at most %d answer": [
+    "Wybierz najwyżej %d odpowiedź",
+    "Wybierz najwyżej %d odpowiedzi",
+    "Wybierz najwyżej %d odpowiedzi"
+  ],
+  "Form error\u0004Choose one of the answers": "Wybierz jedną z odpowiedzi",
+  "Form error\u0004Use letters only": "Używaj tylko liter",
+  "Form error\u0004Use numbers only": "Używaj tylko cyfr",
+  "Form error\u0004Write a number": "Wpisz liczbę",
+  "Form error\u0004Write at least %d character": [
+    "Wpisz co najmniej %d znak",
+    "Wpisz co najmniej %d znaki",
+    "Wpisz co najmniej %d znaków"
+  ],
+  "Form error\u0004Write at most %d character": [
+    "Wpisz najwyżej %d znak",
+    "Wpisz najwyżej %d znaki",
+    "Wpisz najwyżej %d znaków"
+  ],
+  "Form error: a box to agree to, not ticked\u0004Agree to send": "Wyraź zgodę, aby wysłać",
+  "Form error: a choice, none picked\u0004Choose an answer": "Wybierz odpowiedź",
+  "Form error: a field left empty\u0004Fill this in": "Wypełnij to pole",
+  "Form error: a field of files, none added\u0004Add a file": "Dodaj plik",
+  "Form error: a number over the highest\u0004The highest is %s": "Największa wartość to %s",
+  "Form error: a number under the lowest\u0004The lowest is %s": "Najmniejsza wartość to %s",
+  "Form error: an answer not in the shape asked\u0004Check how this is written": "Sprawdź, jak to jest zapisane",
+  "Form error: any other\u0004Check this answer": "Sprawdź tę odpowiedź",
+  "Form errors: a box to agree to, in the summary\u0004Agreement": "Zgoda",
+  "Form errors: their summary\u0004%d answer needs a look before sending": [
+    "%d odpowiedź wymaga sprawdzenia przed wysłaniem",
+    "%d odpowiedzi wymagają sprawdzenia przed wysłaniem",
+    "%d odpowiedzi wymaga sprawdzenia przed wysłaniem"
+  ],
+  "Form field of a country\u0004Choose a country": "Wybierz kraj",
+  "Form field of a name\u0004First name": "Imię",
+  "Form field of a name\u0004Last name": "Nazwisko",
+  "Form field of a rating\u0004%1$d star of %2$d": [
+    "%1$d gwiazdka z %2$d",
+    "%1$d gwiazdki z %2$d",
+    "%1$d gwiazdek z %2$d"
+  ],
+  "Form field of an address\u0004City": "Miejscowość",
+  "Form field of an address\u0004Country": "Kraj",
+  "Form field of an address\u0004County": "Hrabstwo",
+  "Form field of an address\u0004Postal code": "Kod pocztowy",
+  "Form field of an address\u0004Postcode": "Kod pocztowy",
+  "Form field of an address\u0004Province": "Prowincja",
+  "Form field of an address\u0004Region": "Region",
+  "Form field of an address\u0004State": "Stan",
+  "Form field of an address\u0004Street and number": "Ulica i numer",
+  "Form field of an address\u0004ZIP code": "Kod pocztowy",
+  "Form field of many answers\u0004Search the answers": "Szukaj w odpowiedziach",
+  "Form field of many answers: how many are ticked\u0004%d chosen": [
+    "%d wybrana",
+    "%d wybrane",
+    "%d wybranych"
+  ],
+  "Form field of many answers: the search found none\u0004No answers match": "Brak pasujących odpowiedzi",
+  "Form field: the answer Other of a choice, with a line to type\u0004Other": "Inne",
+  "Form field: the first line of a dropdown\u0004Choose one": "Wybierz",
+  "Form field: the line of the answer Other\u0004Other, in your words": "Inne, własnymi słowami",
+  "Form field: the line of the answer Other, before anything is typed\u0004Your answer": "Twoja odpowiedź",
+  "Form steps\u0004Last step": "Ostatni krok",
+  "Form steps\u0004Step %1$d of %2$d": "Krok %1$d z %2$d",
+  "Form steps: the name of the next page\u0004Next: %s": "Dalej: %s",
+  "Form: after sending\u0004Thank you, we have your answers": "Dziękujemy, mamy Twoje odpowiedzi",
+  "Form: the button that sends it\u0004Send": "Wyślij",
+  "Form: the button to the next page\u0004Next": "Dalej",
+  "Form: the button to the page before\u0004Back": "Wstecz"
+}

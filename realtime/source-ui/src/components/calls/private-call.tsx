@@ -4,32 +4,35 @@ import {isMobile} from "../../inc/functions/browser-info.ts";
 import { deepFocus, focusBack } from "./focus-return.ts";
 import UserAvatar from "../users/user-avatar.tsx";
 import {__, _x} from "../../inc/globals.ts";
-import DeviceSwitch from "./device-switch.tsx";
+import DevicePanel, { ConfigureBadge, EffectsSlowNotice, NoiseAutoNotice, useConfigureCall, useDevicesBlocked } from "./device-panel.tsx";
 import Tooltip from "../helpers/tooltip.tsx";
 import {
     pictureInPictureSupport as pictureInPicture,
     screenShareSupport,
-    useCameras,
-    useConfigAvailable,
-    useMicrophones,
-    useSpeakers
+    useConfigAvailable
 } from "../../inc/calls/permissions.ts";
 import {formatSize, msToTime} from "../../inc/functions.ts";
 import useStateRef from "../../inc/hooks/state-ref.ts";
 import Resizable from "../helpers/resizable.tsx";
-import Icon, { IconName } from "../../primitives/icon.tsx";
-import CallDock from "./call-dock.tsx";
-import { AddPersonButton, AddPersonPanel } from "./add-person.tsx";
+import Icon, { IconName } from "../../primitives/icons.tsx";
+import CallDock, { DockMore } from "./call-dock.tsx";
+import { AddPersonPanel } from "./add-person.tsx";
+import { addPersonItem } from "./people-panel.tsx";
 import { cssRatio, useMediaRatio, usePictureDrawn } from "../../inc/calls/ratio.ts";
 import useHeld, { PAUSED_NOTICE_MS } from "../../inc/hooks/held.ts";
 import { Piece } from "../../pieces.tsx";
+import { CallViewContext, fullScreenItems } from "./call-view.tsx";
 import { CameraOptimizingNotice, useCameraOptimizing } from "./optimizing.tsx";
+import { pictureless, stalledShown, STALLED_VIDEO_CLASS, VideoInterruptedNotice } from "./stalled.tsx";
+import UploadJamChip from "./upload-jam.tsx";
+import { HideReactionsRow, ReactionsPanel, reactionsItem, reactionsOffered, RisingReactions } from "./reactions.tsx";
+import { captureItems, LocalCaptureContext, LocalCaptureOverlay } from "./capture.tsx";
 
 /**
  * A call between two people, from the CallContext: ringing out (the other side's picture, Calling..., cancel) or in
  * (Answer and Reject), then their camera or shared screen with the user's own picture in a corner that can be resized,
- * the call's time, and the dock (microphone, camera, turning it, sharing the screen, picture in picture, full screen,
- * the settings with the devices, Show Chat / Hide Chat beside a chat, Add Person, hanging up).
+ * the call's time, and the dock (microphone, camera, turning it, sharing the screen, Show Chat / Hide Chat beside a
+ * chat, the settings with the devices, full screen, hanging up, and in More picture in picture and Add Person).
  */
 export default function PrivateCallLayout() {
     const {
@@ -60,13 +63,13 @@ export default function PrivateCallLayout() {
         enableCamera,
         disableCamera,
         cameraChecking,
+        cameraTurningOn,
         optimizingMaxMs,
         enableMic,
         disableMic,
+        microphoneTurningOn,
         enableShareScreen,
         disableShareScreen,
-        screenForVideo,
-        setScreenForVideo,
         enableFullScreen,
         disableFullScreen,
         callDurationRef,
@@ -76,6 +79,16 @@ export default function PrivateCallLayout() {
         chatShown,
         chatToggle
     } = useContext<CallContextInterface>( CallContext );
+    const call = useContext<CallContextInterface>( CallContext );
+    // Filling the window or the screen alone (call-view.tsx): the chat beside the call is out of reach then. Not where
+    // the host's element fills them with the chat in it.
+    const view = useContext( CallViewContext );
+    const chatAway = ( view.windowed || fullScreenEnabled ) && ! view.chatInWindow;
+    // Record on This Computer and Take Screenshot (capture.tsx).
+    const capture = useContext( LocalCaptureContext );
+    // What the app's settings let this call have (allowed-media.ts): no control for a camera or a screen it refuses.
+    const cameraAllowed = call.cameraAllowed !== false;
+    const screenAllowed = call.screenShareAllowed !== false;
 
     const [, setTick] = useState(0);
     useEffect(() => {
@@ -88,17 +101,24 @@ export default function PrivateCallLayout() {
     const bytesReceived = bytesReceivedRef ? bytesReceivedRef.current : 0;
 
     const configAvailable = useConfigAvailable();
-    const cameraDevices = useCameras();
-    const microphoneDevices = useMicrophones();
-    const speakerDevices = useSpeakers();
+    // A mark on Configure while the browser blocks the camera or the microphone: the settings say why.
+    const devicesBlocked = useDevicesBlocked( cameraAllowed );
+    const configure = useConfigureCall();
 
     const [ configOpen, setConfigOpen ] = useState( false );
     const [ addOpen, setAddOpen ] = useState( false );
+    // The dock's Reactions row (reactions.tsx).
+    const [ reactionsOpen, setReactionsOpen ] = useState( false );
 
-    // The camera spins while it is checked before it goes out (context.ts), as a group call's controls do while their
-    // request is out. It still takes a press: turning the camera off wins over its check at once.
-    const cameraGlyph = ( name: IconName ) => cameraChecking
-        ? <Icon name="spinner" size={ 20 } className="bm-svg-animate" />
+    // The camera spins while it turns on (turning-on.ts) and while it is checked before it goes out (context.ts), as a
+    // group call's controls do while their request is out, and the microphone while it turns on. The camera still takes
+    // a press: turning it off wins over its check at once.
+    const cameraBusy = cameraChecking || cameraTurningOn;
+    const cameraGlyph = ( name: IconName ) => cameraBusy
+        ? <Icon name="spinner" size={ 20 } className="wplus-svg-animate" />
+        : <Icon name={ name } size={ 20 } />;
+    const micGlyph = ( name: IconName ) => microphoneTurningOn
+        ? <Icon name="spinner" size={ 20 } className="wplus-svg-animate" />
         : <Icon name={ name } size={ 20 } />;
 
     const [ myCameraVideo, setMyCameraVideo ] = useStateRef<HTMLVideoElement | null>(null);
@@ -112,9 +132,9 @@ export default function PrivateCallLayout() {
     // of it is sized once more when it does.
     const selfPicture = usePictureDrawn( myCameraVideo, myCameraTrack );
 
-    const selfPreviewClass = "bm-call-small-video"
-        + ( selfPicture ? " bm-call-small-video--ready" : "" )
-        + ( selfPicture === 'counted' ? " bm-call-small-video--counted" : "" );
+    const selfPreviewClass = "wplus-call-small-video"
+        + ( selfPicture ? " wplus-call-small-video--ready" : "" )
+        + ( selfPicture === 'counted' ? " wplus-call-small-video--counted" : "" );
     const [ myScreen, setMyScreen ] = useStateRef<HTMLVideoElement | null>(null);
 
     const [ primaryVideo, setPrimaryVideo ] = useState<'screen' | 'camera'>('screen');
@@ -186,7 +206,7 @@ export default function PrivateCallLayout() {
 
     // While the controls are hidden on a phone, a touch lands on the picture under them, and showing them at once put
     // a button where the finger was: the click that ended the touch pressed it. A tap meant only to bring the controls
-    // back ended the call when it fell on End Call (Better Messages ticket 10500 sweep). So a click on the controls is
+    // back ended the call when it fell on End Call (from a support report). So a click on the controls is
     // a press of theirs only when its touch began on them.
     const controlsRef = useRef<HTMLDivElement | null>( null );
     const touchBegan = useRef<{ at: number, onControls: boolean } | null>( null );
@@ -212,7 +232,7 @@ export default function PrivateCallLayout() {
     // other side's camera and screen whether they are on the stage or in a
     // chip, so reading them here covers both places they can be shown.
     //
-    // Resizable hands the answer to CSS as --bm-chip-ratio, so these are the
+    // Resizable hands the answer to CSS as --wplus-chip-ratio, so these are the
     // written form; the group grids take the same reading as a number and do
     // arithmetic with it.
     const myCameraRatio = cssRatio( useMediaRatio( myCameraVideo ) );
@@ -322,6 +342,19 @@ export default function PrivateCallLayout() {
     const peerOptimizingShown = peerOptimizing.shown && peerPresent && ( ! otherParticipant.screen || primaryVideo === 'camera' );
     const peerPaused = useHeld( action === 'call_in_progress' && peerPresent && ! peerOptimizingShown
         && ( ( !! otherParticipant.video && !! otherParticipant.videoPaused ) || ( !! otherParticipant.screen && !! otherParticipant.screenPaused ) ), PAUSED_NOTICE_MS );
+    // Their media stopped arriving while they are still in the call (stalled.tsx): their camera's last frame blurred,
+    // and their screen's when nothing of theirs arrives, which the call says as "The other side lost connection";
+    // "Video interrupted" while their camera alone stopped and the stage shows it, unless the call says why it holds it.
+    const peerStalled = action === 'call_in_progress' && peerPresent ? stalledShown( otherParticipant, false ) : null;
+    const peerInterrupted = peerStalled === 'video' && ! peerOptimizingShown && ! peerPaused;
+    const peerCameraClass = ( base: string ) => base + ( peerStalled === 'all' || peerInterrupted ? ' ' + STALLED_VIDEO_CLASS : '' );
+    const peerScreenClass = ( base: string ) => base + ( peerStalled === 'all' ? ' ' + STALLED_VIDEO_CLASS : '' );
+    // Their camera on the stage never showed a frame here, so there is no last frame to blur: their face on it.
+    const peerFaceShown = ( peerStalled === 'all' || peerInterrupted ) && !! otherParticipant?.video
+        && ( ! otherParticipant.screen || primaryVideo === 'camera' ) && pictureless( videoElement );
+    const peerFace = peerFaceShown && <div className="wplus-call-animation wplus-animation-pause">
+        <UserAvatar user_id={ thread.participants[0] } link={ false } size={ 100 } fromThread={ thread } presence={ false } />
+    </div>;
 
     // A keyboard reaches the call (an SDK review, 2026-10-14): the window is a stop in the Tab order and takes the focus
     // as it opens, so the next Tab is on its controls, which show while it or one of them has the keyboard (call-stage
@@ -344,7 +377,7 @@ export default function PrivateCallLayout() {
     </>;
 
     // A dialog named by the other person, so a screen reader says whom the call is with as it opens.
-    return <div ref={ callRef } tabIndex={ 0 } role="dialog" aria-label={ otherParticipant?.name || undefined } onTouchStart={ onTouchStart } onClickCapture={ onClickCapture } className={((isMobile() && isTapped) ? "bm-tapped " : '') + "bm-video-container bm-private-call bm-call-container"}>
+    return <div ref={ callRef } tabIndex={ 0 } role="dialog" aria-label={ otherParticipant?.name || undefined } onTouchStart={ onTouchStart } onClickCapture={ onClickCapture } className={((isMobile() && isTapped) ? "wplus-tapped " : '') + "wplus-video-container wplus-private-call wplus-call-container"}>
         { ( action === 'outgoing_call' || action === 'incoming_call' ) && <>
             { ( !! myCameraTrack && !! myScreenVideoTrack ) &&
                 <Resizable className={ selfPreviewClass } resizeDirection={"top-left"} aspectRatio={ myCameraRatio }>
@@ -352,39 +385,39 @@ export default function PrivateCallLayout() {
                 </Resizable>
             }
 
-            <div className="bm-main-placeholder">
+            <div className="wplus-main-placeholder">
                 { ( !! myCameraTrack && ! myScreenVideoTrack ) &&
-                    <div className="bm-placeholder-video">
+                    <div className="wplus-placeholder-video">
                         <video ref={setMyCameraVideo} datatype={'camera'} autoPlay={true} playsInline muted={true}/>
                     </div>
                 }
                 {( !! myScreenVideoTrack ) &&
-                    <div className="bm-placeholder-video bm-video-contain">
+                    <div className="wplus-placeholder-video wplus-video-contain">
                         <video ref={setMyScreen} datatype={'screen'} autoPlay={true} playsInline muted={true}/>
                     </div>
                 }
 
-                <div className={ "bm-call-animation " } >
+                <div className={ "wplus-call-animation " } >
                     <UserAvatar user_id={thread.participants[0]} link={false} size={100} fromThread={thread}/>
                 </div>
 
                 <Piece name="CallStatus" props={ { layout: 'private', action, text: statusMessage, duration: callDuration } }>
-                <div className="bm-placeholder-message" part="call-status">
-                    { statusMessage && <span className="bm-placeholder-status">{statusMessage}</span> }
+                <div className="wplus-placeholder-message" part="call-status">
+                    { statusMessage && <span className="wplus-placeholder-status">{statusMessage}</span> }
 
                     { ! statusMessage && <>
-                        {action === "incoming_call" && <span className="bm-placeholder-incoming-text">{_x('Incoming Call', 'Private Call Screen', 'bp-better-messages')}</span>}
-                        {action === "outgoing_call" && <span className="bm-placeholder-outgoing-text">{_x('Calling...', 'Private Call Screen', 'bp-better-messages')}</span>}
+                        {action === "incoming_call" && <span className="wplus-placeholder-incoming-text">{_x('Incoming Call', 'Private Call Screen', 'bp-better-messages')}</span>}
+                        {action === "outgoing_call" && <span className="wplus-placeholder-outgoing-text">{_x('Calling...', 'Private Call Screen', 'bp-better-messages')}</span>}
                     </>}
                 </div>
                 </Piece>
 
                 {errorMessages.length > 0 &&
-                    <div className="bm-placeholder-no-access-message">
-                        <div className="bm-placeholder-no-access-message-icon">
+                    <div className="wplus-placeholder-no-access-message">
+                        <div className="wplus-placeholder-no-access-message-icon">
                             <Icon name="alert" size={ 28 } />
                         </div>
-                        <div className="bm-placeholder-no-access-message-text">
+                        <div className="wplus-placeholder-no-access-message-text">
                             {errorMessages.map((error, index) => (
                                 <p key={"error_" + index} style={{margin: 0}}>{error}</p>
                             ))}
@@ -396,27 +429,33 @@ export default function PrivateCallLayout() {
 
 
         { ( action === 'call_in_progress' || action === 'connecting' ) && <>
+            {/* The 1:1 screen has no connection badge to carry the jam's mark: it stands alone in the stage's top end corner. */}
+            <UploadJamChip />
+            {/* A recording on this computer, the other person's, and their notes, at the top of the picture: no bar to
+                carry them here (capture.tsx). */}
+            <LocalCaptureOverlay />
             <Piece name="VideoTile" props={ { participant: otherParticipant, action } } always={ sound }>
-            <div className="bm-main-video" part="video-tile">
+            <div className="wplus-main-video" part="video-tile">
                 { ( ! otherParticipant || ( ! otherParticipant.video && ! otherParticipant.screen ) ) &&
-                    <div className="bm-main-placeholder">
-                        <div className="bm-call-animation bm-animation-pause">
-                            <UserAvatar user_id={thread.participants[0]} link={false} size={100} fromThread={thread}/>
+                    <div className="wplus-main-placeholder">
+                        <div className="wplus-call-animation wplus-animation-pause">
+                            {/* Answered: they are plainly there, and the dot says so no more (it does while it rings). */}
+                            <UserAvatar user_id={thread.participants[0]} link={false} size={100} fromThread={thread} presence={false}/>
                         </div>
                         <Piece name="CallStatus" props={ { layout: 'private', action, text: statusMessage, duration: callDuration } }>
-                        <div className={"bm-placeholder-message"} part="call-status">
+                        <div className={"wplus-placeholder-message"} part="call-status">
                             {action === 'connecting' &&
-                                <span className={"bm-placeholder-status"}>{statusMessage}</span>}
+                                <span className={"wplus-placeholder-status"}>{statusMessage}</span>}
                             {action === 'call_in_progress' &&
-                                <span className={"bm-timer"}>{msToTime(callDuration)}</span>}
+                                <span className={"wplus-timer"}>{msToTime(callDuration)}</span>}
                         </div>
                         </Piece>
 
                         { peerMicOff &&
-                            <div className="bm-placeholder-no-source-message">
+                            <div className="wplus-placeholder-no-source-message">
                                 <Icon name="micOff" size={ 24 } />
 
-                                <div className="bm-placeholder-participant-no-source-message-text">
+                                <div className="wplus-placeholder-participant-no-source-message-text">
                                     { callInfo.type === 'video'
                                         ? _x('The microphone and camera not enabled at the other side', 'Call Screen', 'bp-better-messages')
                                         : _x('The microphone is not enabled at the other side', 'Call Screen', 'bp-better-messages') }
@@ -426,20 +465,20 @@ export default function PrivateCallLayout() {
                 }
 
                 { ( peerMicOff && peerHasPicture ) &&
-                    <div className="bm-placeholder-participant-muted-message">
+                    <div className="wplus-placeholder-participant-muted-message">
                         <Icon name="micOff" size={ 20 } />
 
-                        <div className="bm-placeholder-participant-muted-message-text">
+                        <div className="wplus-placeholder-participant-muted-message-text">
                             {_x('The microphone is not enabled at the other side', 'Call Screen', 'bp-better-messages')}
                         </div>
                     </div>
                 }
 
-                { ( ! justConnected && otherParticipant && otherParticipant.quality === 'lost' ) && <>
-                    <div className="bm-placeholder-participant-lost-message">
+                { ( ( ! justConnected && otherParticipant && otherParticipant.quality === 'lost' ) || peerStalled === 'all' ) && <>
+                    <div className="wplus-placeholder-participant-lost-message">
                         <Icon name="wifiOff" size={ 24 } />
 
-                        <div className="bm-placeholder-participant-lost-message-text">
+                        <div className="wplus-placeholder-participant-lost-message-text">
                             {_x('The other side lost connection', 'Call Screen', 'bp-better-messages')}
                         </div>
                     </div>
@@ -447,19 +486,23 @@ export default function PrivateCallLayout() {
 
                 {( !! otherParticipant ) && <>
                     { ( otherParticipant.video && ! otherParticipant.screen ) &&
-                        <video ref={setVideoElement} datatype="camera" autoPlay playsInline className="video1" muted={false}/>
+                        <video ref={setVideoElement} datatype="camera" autoPlay playsInline className={ peerCameraClass( 'video1' ) } muted={false}/>
                     }
 
                     { otherParticipant.screen && <>
-                        { ( primaryVideo === 'screen' ) && <video ref={setScreenElement} datatype="screen" autoPlay playsInline className="video2" muted={false}/> }
-                        { ( primaryVideo === 'camera' ) && <video ref={setVideoElement} datatype="camera" autoPlay playsInline className="video1" muted={false}/> }
+                        { ( primaryVideo === 'screen' ) && <video ref={setScreenElement} datatype="screen" autoPlay playsInline className={ peerScreenClass( 'video2' ) } muted={false}/> }
+                        { ( primaryVideo === 'camera' ) && <video ref={setVideoElement} datatype="camera" autoPlay playsInline className={ peerCameraClass( 'video1' ) } muted={false}/> }
                     </> }
 
                     { peerOptimizingShown && <CameraOptimizingNotice state={ peerOptimizing } avatar={ otherParticipant.avatar } main /> }
 
+                    { ( peerInterrupted && !! otherParticipant.video && ( ! otherParticipant.screen || primaryVideo === 'camera' ) ) && <VideoInterruptedNotice main face={ peerFace || undefined } /> }
+
+                    { ( peerFaceShown && peerStalled === 'all' ) && <div className="wplus-call-stalled-face-main" aria-hidden="true">{ peerFace }</div> }
+
                     { peerPaused &&
-                        <div className="bm-call-paused bm-call-paused-main" part="video-paused">
-                            <div className="bm-call-paused-notice">
+                        <div className="wplus-call-paused wplus-call-paused-main" part="video-paused">
+                            <div className="wplus-call-paused-notice">
                                 <Icon name="wifiWeak" size={ 22 } />
                                 <div>
                                     <p>{ _x('Paused: weak connection', 'Call Screen', 'bp-better-messages') }</p>
@@ -484,23 +527,23 @@ export default function PrivateCallLayout() {
 
             { ( !! otherParticipant && otherParticipant.video && otherParticipant.screen )  && <>
                 { primaryVideo === 'screen' &&
-                    <Resizable className={"bm-call-small-video-2"} resizeDirection={"top-right"} aspectRatio={ peerCameraRatio }>
-                        <span className="bm-switch-videos" onClick={switchVideos}><Icon name="swapVideos" size={ 14 } /></span>
-                        <video ref={ setVideoElement } autoPlay playsInline muted={true} />
+                    <Resizable className={"wplus-call-small-video-2"} resizeDirection={"top-right"} aspectRatio={ peerCameraRatio }>
+                        <span className="wplus-switch-videos" onClick={switchVideos}><Icon name="swapVideos" size={ 14 } /></span>
+                        <video ref={ setVideoElement } className={ peerCameraClass( '' ).trim() || undefined } autoPlay playsInline muted={true} />
                     </Resizable>
                 }
 
                 { primaryVideo === 'camera' &&
-                    <Resizable className={"bm-call-small-video-2"} resizeDirection={"top-right"} aspectRatio={ peerScreenRatio }>
-                        <span className="bm-switch-videos" onClick={switchVideos}><Icon name="swapVideos" size={ 14 } /></span>
-                        <video ref={ setScreenElement } autoPlay playsInline muted={true} />
+                    <Resizable className={"wplus-call-small-video-2"} resizeDirection={"top-right"} aspectRatio={ peerScreenRatio }>
+                        <span className="wplus-switch-videos" onClick={switchVideos}><Icon name="swapVideos" size={ 14 } /></span>
+                        <video ref={ setScreenElement } className={ peerScreenClass( '' ).trim() || undefined } autoPlay playsInline muted={true} />
                     </Resizable>
                 }
                 </>
             }
 
             { ( myScreenVideoTrack )  &&
-                <Resizable className="bm-call-small-video-3" resizeDirection="bottom-left" aspectRatio={ myScreenRatio }>
+                <Resizable className="wplus-call-small-video-3" resizeDirection="bottom-left" aspectRatio={ myScreenRatio }>
                     <video ref={ setMyScreen } datatype={'screen'} autoPlay playsInline muted={true} />
                 </Resizable>
             }
@@ -508,87 +551,62 @@ export default function PrivateCallLayout() {
         </>
         }
 
-        <div className={(( ( action === 'call_in_progress' || action === 'connecting' ) && !isMobile()) ? "bm-show-on-hover " : '') +
+        <div className={(( ( action === 'call_in_progress' || action === 'connecting' ) && !isMobile()) ? "wplus-show-on-hover " : '') +
             ( ( ( action === 'call_in_progress' || action === 'connecting' ) && isMobile()) ? "show-on-tap " : '') +
-            "bm-call-controls"} part="call-controls" ref={ controlsRef }
+            "wplus-call-controls"} part="call-controls" ref={ controlsRef }
         >
             {configOpen === true &&
-                <>
-                    <div className="bm-call-settings">
-                        <div className="bm-call-setting">
-                            <label>{__('Statistics', 'bp-better-messages')}</label>
-                            <div className="bm-call-statistics">
-                                <div className="bm-call-traffic">
-                                    <span>{__('Downloaded', 'bp-better-messages')}: {formatSize(bytesReceived)}</span>
-                                    <span>{__('Uploaded', 'bp-better-messages')}: {formatSize(bytesSent)}</span>
-                                </div>
-                            </div>
-                        </div>
+                <DevicePanel video={ cameraAllowed } group={ false } close={ () => setConfigOpen( false ) }>
+                    <div className="wplus-call-traffic" aria-label={__('Statistics', 'bp-better-messages')}>
+                        <span>{__('Downloaded', 'bp-better-messages')}: {formatSize(bytesReceived)}</span>
+                        <span>{__('Uploaded', 'bp-better-messages')}: {formatSize(bytesSent)}</span>
                     </div>
-                    <div className="bm-call-settings">
-                        <DeviceSwitch label={_x('Camera', 'Media Inputs', 'bp-better-messages')}  devices={cameraDevices} selectedDevice={activeCameraDevice} setSelectedDevice={setSelectedCameraDevice}/>
-                        <DeviceSwitch label={_x('Microphone', 'Media Inputs', 'bp-better-messages')} devices={microphoneDevices} selectedDevice={selectedMicrophoneDevice} setSelectedDevice={setSelectedMicrophoneDevice}/>
-                        <DeviceSwitch label={_x('Speaker', 'Media Inputs', 'bp-better-messages')} devices={speakerDevices} selectedDevice={selectedSpeakerDevice} setSelectedDevice={setSelectedSpeakerDevice}/>
-                    </div>
-                </>
+                </DevicePanel>
             }
 
             { addOpen && <AddPersonPanel close={ () => setAddOpen( false ) } /> }
 
-            <CallDock className="bm-call-buttons" pinned={ 1 }>
+            {/* The camera's background slowing this device, once a call, with Turn Off (device-panel.tsx). */}
+            <EffectsSlowNotice />
+
+            {/* AI Noise Removal turned on by the app's default, once a call (device-panel.tsx). */}
+            <NoiseAutoNotice />
+
+            {/* The lean dock (asked on 2026-10-30: "i feel like there is alot of buttons now"): the chat beside the
+                call and the devices at its start, where they were before it ("configure button should be on left
+                side after chat, like it was before"), then the microphone, the camera, the screen and the size in
+                the row, in that order, so the size folds first on a narrow stage; what is used now and then in More
+                whatever the room (DockMore): picture in picture and Add Person, the one of them alone its own button. */}
+            <CallDock className="wplus-call-buttons" pinned={ 1 } menu={ action === 'call_in_progress' && call.reactions ? <HideReactionsRow /> : undefined }>
                 {action === 'incoming_call' &&
                     <Tooltip content={_x('Answer', 'Private Call Screen', 'bp-better-messages')}>
-                        <span onTouchStart={answerCall} onClick={answerCall} className="bm-answer">
+                        <span onTouchStart={answerCall} onClick={answerCall} className="wplus-answer">
                             <Icon name="phone" size={ 20 } />
                         </span>
                     </Tooltip>
                 }
 
-                {/* Show / hide the conversation — see the group video room.
-                    After Answer, which leads a ringing dock. */}
-                { ( chatToggle && ! fullScreenEnabled ) &&
+                {/* Show / hide the conversation beside the call: see the group video room. */}
+                { ( chatToggle && ! chatAway ) &&
                     <Tooltip content={ chatShown ? _x('Hide Chat', 'Call Controls', 'bp-better-messages') : _x('Show Chat', 'Call Controls', 'bp-better-messages') }>
-                        <span onClick={ () => chatToggle( ( shown: boolean ) => ! shown ) } className="bm-toggle-chat" data-active={ chatShown ? 1 : undefined }>
+                        <span onClick={ () => chatToggle( ( shown: boolean ) => ! shown ) } className="wplus-toggle-chat" data-active={ chatShown ? 1 : undefined }>
                             <Icon name="thread" size={ 20 } />
                         </span>
                     </Tooltip>
                 }
 
                 { configAvailable &&
-                    <Tooltip content={_x('Configure', 'Private Call Screen', 'bp-better-messages')}>
-                        <span onClick={ () => { setConfigOpen(!configOpen) }} className="bm-configure-call">
+                    <Tooltip content={ configure.label }>
+                        <span onClick={ () => { setConfigOpen(!configOpen) }} className="wplus-configure-call" aria-label={ configure.label } aria-expanded={ configOpen } data-warning={ devicesBlocked ? 1 : undefined } data-noise={ configure.noise ? 1 : undefined }>
                             <Icon name="settings" size={ 20 } />
+                            <ConfigureBadge noise={ configure.noise } />
                         </span>
                     </Tooltip>
                 }
-
-                { action === 'call_in_progress' && <AddPersonButton open={ addOpen } setOpen={ setAddOpen } /> }
-
-                { ( ! selectedCameraDevice && ( myCameraTrack || switchingCamera ) && isMobile() ) &&
-                <Tooltip content={_x('Switch Camera', 'Private Call Screen', 'bp-better-messages')}>
-                        <span onClick={switchCamera} className="bm-switch-camera-video">
-                            <Icon name="switchCamera" size={ 20 } />
-                        </span>
-                </Tooltip> }
-
-                { myCameraTrack &&
-                    <Tooltip content={_x('Disable Camera', 'Private Call Screen', 'bp-better-messages')}>
-                        <span onClick={ disableCamera } data-busy={ cameraChecking ? 1 : undefined } className="bm-disable-video">
-                            { cameraGlyph( iconsReverted ? 'video' : 'videoOff' ) }
-                        </span>
-                    </Tooltip>
-                }
-
-                {!myCameraTrack &&
-                    <Tooltip content={_x('Enable Camera', 'Private Call Screen', 'bp-better-messages')}>
-                            <span onClick={ enableCamera } data-busy={ cameraChecking ? 1 : undefined } className="bm-enable-video">
-                                { cameraGlyph( iconsReverted ? 'videoOff' : 'video' ) }
-                            </span>
-                    </Tooltip>}
 
                 {myMicrophoneTrack &&
                     <Tooltip content={_x('Disable Microphone', 'Private Call Screen', 'bp-better-messages')}>
-                                <span onClick={disableMic} className="bm-disable-mic">
+                                <span onClick={disableMic} className="wplus-disable-mic">
                                     { ! iconsReverted && <Icon name="micOff" size={ 20 } />}
                                     { iconsReverted && <Icon name="mic" size={ 20 } />}
                                 </span>
@@ -597,34 +615,40 @@ export default function PrivateCallLayout() {
 
                 { ! myMicrophoneTrack &&
                     <Tooltip content={_x('Enable Microphone', 'Private Call Screen', 'bp-better-messages')}>
-                            <span onClick={enableMic} className="bm-enable-mic">
-                                {!iconsReverted && <Icon name="mic" size={ 20 } />}
-                                {iconsReverted && <Icon name="micOff" size={ 20 } />}
+                            <span onClick={enableMic} data-busy={ microphoneTurningOn ? 1 : undefined } className="wplus-enable-mic">
+                                { micGlyph( iconsReverted ? 'micOff' : 'mic' ) }
                             </span>
                     </Tooltip>
                 }
 
-                { ( action === 'call_in_progress' && pictureInPicture && !! otherParticipant && ( otherParticipant.video || otherParticipant.screen )) &&
-                        <>
-                            <Tooltip content={_x('Picture In Picture', 'Private Call Screen', 'bp-better-messages')}>
-                                <span onClick={switchPicInPic} className="bm-pic-in-pic" data-active={ picInPic ? 1 : undefined }>
-                                    { ! picInPic &&
-                                        <Icon name="pip" size={ 20 } />
-                                    }
-
-                                    { picInPic &&
-                                        <Icon name="pip" size={ 20 } />
-                                    }
-                                </span>
-                            </Tooltip>
-                        </>
+                { ( cameraAllowed && myCameraTrack ) &&
+                    <Tooltip content={_x('Disable Camera', 'Private Call Screen', 'bp-better-messages')}>
+                        <span onClick={ disableCamera } data-busy={ cameraBusy ? 1 : undefined } className="wplus-disable-video">
+                            { cameraGlyph( iconsReverted ? 'video' : 'videoOff' ) }
+                        </span>
+                    </Tooltip>
                 }
 
-                { screenShareSupport &&
+                { ( cameraAllowed && ! myCameraTrack ) &&
+                    <Tooltip content={_x('Enable Camera', 'Private Call Screen', 'bp-better-messages')}>
+                            <span onClick={ enableCamera } data-busy={ cameraBusy ? 1 : undefined } className="wplus-enable-video">
+                                { cameraGlyph( iconsReverted ? 'videoOff' : 'video' ) }
+                            </span>
+                    </Tooltip>}
+
+                {/* A phone's front and back cameras, beside the camera they turn. */}
+                { ( cameraAllowed && ! selectedCameraDevice && ( myCameraTrack || switchingCamera ) && isMobile() ) &&
+                <Tooltip content={_x('Switch Camera', 'Private Call Screen', 'bp-better-messages')}>
+                        <span onClick={switchCamera} className="wplus-switch-camera-video">
+                            <Icon name="switchCamera" size={ 20 } />
+                        </span>
+                </Tooltip> }
+
+                { ( screenShareSupport && screenAllowed ) &&
                     <>
                         { ! myScreenVideoTrack &&
                             <Tooltip content={_x('Share Screen', 'Private Call Screen', 'bp-better-messages')}>
-                                <span onClick={enableShareScreen} className="bm-switch-share-screen">
+                                <span onClick={enableShareScreen} className="wplus-switch-share-screen">
                                     <Icon name="screenShare" size={ 20 } />
                                 </span>
                             </Tooltip>
@@ -633,46 +657,39 @@ export default function PrivateCallLayout() {
                         { myScreenVideoTrack &&
                             <Tooltip
                                 content={_x('Stop Screen Sharing', 'Private Call Screen', 'bp-better-messages')}>
-                                <span onClick={disableShareScreen} className="bm-switch-share-screen" data-active="1">
+                                <span onClick={disableShareScreen} className="wplus-switch-share-screen" data-active="1">
                                     <Icon name="screenShareOff" size={ 20 } />
-                                </span>
-                            </Tooltip>
-                        }
-
-                        { ( myScreenVideoTrack && setScreenForVideo ) &&
-                            <Tooltip content={_x('Optimize for video', 'Private Call Screen', 'bp-better-messages')}>
-                                <span onClick={() => setScreenForVideo( ! screenForVideo )} className="bm-screen-for-video"
-                                      aria-pressed={ !! screenForVideo } data-active={ screenForVideo ? "1" : undefined }>
-                                    <Icon name="play" size={ 20 } />
                                 </span>
                             </Tooltip>
                         }
                     </>
                 }
 
-                { fullScreenAvailable &&
-                        <>
-                            { ! fullScreenEnabled &&
-                                <Tooltip  content={_x('Switch to Full Screen Mode', 'Private Call Screen', 'bp-better-messages')}>
-                                <span onClick={enableFullScreen} className="bm-fs-enable">
-                                        <Icon name="maximize" size={ 20 } />
-                                </span>
-                                </Tooltip>
-                            }
-                            { fullScreenEnabled &&
-                                <Tooltip content={_x('Exit Full Screen Mode', 'Private Call Screen', 'bp-better-messages')}>
-                                <span onClick={disableFullScreen} className="bm-fs-disable">
-                                    <Icon name="minimize" size={ 20 } />
-                                </span>
-                                </Tooltip>
-                            }
-                        </>
-                }
+                {/* An emoji to the other side (reactions.tsx). */}
+                { ( action === 'call_in_progress' && reactionsOffered( call ) ) && reactionsItem( reactionsOpen, () => setReactionsOpen( ! reactionsOpen ) ) }
+
+                {/* Expand to the window, then the whole screen (call-view.tsx). */}
+                { fullScreenItems( call, view ) }
+
+                <DockMore>
+                    { ( action === 'call_in_progress' && pictureInPicture && !! otherParticipant && ( otherParticipant.video || otherParticipant.screen ) ) &&
+                        <Tooltip content={_x('Picture in Picture', 'Call Controls', 'bp-better-messages')}>
+                            <span onClick={switchPicInPic} className="wplus-pic-in-pic" data-active={ picInPic ? 1 : undefined }>
+                                <Icon name="pip" size={ 20 } />
+                            </span>
+                        </Tooltip>
+                    }
+
+                    { action === 'call_in_progress' && addPersonItem( call, addOpen, () => setAddOpen( ! addOpen ) ) }
+                </DockMore>
+
+                {/* Record on This Computer and Take Screenshot, in More too (capture.tsx). */}
+                { action === 'call_in_progress' && captureItems( capture ) }
 
                 {action === 'outgoing_call' &&
                     <Tooltip content={_x('Cancel', 'Private Call Screen', 'bp-better-messages')}>
                         <span onTouchStart={() => endCall('abort')} onClick={() => endCall('abort')}
-                              className="bm-cancel">
+                              className="wplus-cancel">
                             <Icon name="phone" size={ 20 } />
                         </span>
                     </Tooltip>
@@ -681,7 +698,7 @@ export default function PrivateCallLayout() {
                 {action === 'incoming_call' &&
                     <Tooltip content={_x('Reject', 'Private Call Screen', 'bp-better-messages')}>
                         <span onTouchStart={() => endCall('reject')} onClick={() => endCall('reject')}
-                              className="bm-cancel">
+                              className="wplus-cancel">
                             <Icon name="phone" size={ 20 } />
                         </span>
                     </Tooltip>
@@ -692,7 +709,7 @@ export default function PrivateCallLayout() {
                         <span
                             onTouchStart={() => endCall()}
                             onClick={() => endCall()}
-                            className="bm-cancel">
+                            className="wplus-cancel">
                             <Icon name="phone" size={ 20 } />
                         </span>
                     </Tooltip>
@@ -701,6 +718,14 @@ export default function PrivateCallLayout() {
 
         </div>
 
+        {/* Reactions rising over the call, and the emoji of the dock's Reactions at its button (reactions.tsx). In the
+            call itself, not in the dock, as on the group screens: the row places itself against the call (callRef),
+            and inside the dock, which is placed on its own, it opened that far below its button, out of sight;
+            the reactions rise within the
+            box they are drawn in, which in the dock was the dock's height ("staying at bottom of screen instead of
+            animating to top"). */}
+        { action === 'call_in_progress' && <RisingReactions /> }
+        { ( reactionsOpen && action === 'call_in_progress' && reactionsOffered( call ) ) && <ReactionsPanel stage={ callRef } close={ () => setReactionsOpen( false ) } /> }
 
     </div>
 }

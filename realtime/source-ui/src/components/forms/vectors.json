@@ -1,0 +1,5251 @@
+{
+  "//": "Cases every implementation of the forms rules passes: the kit's core.ts and the WordPlus SDK's WordPlus_SDK_Forms_Rules (PHP). A case's form is a definition, or the name of one in `forms`. Lists are compared in order (checkDefinition's problems come field by field, as core.ts collects them), maps by their keys. Each expect was worked out by hand from the contract and the decisions in core.ts's header.",
+  "constants": {
+    "limits": {
+      "forms": 50,
+      "fields": 100,
+      "options": 50,
+      "key": 64,
+      "pattern": 200,
+      "patternInput": 1000,
+      "text": 1000,
+      "paragraph": 10000,
+      "email": 254,
+      "stars": 10,
+      "conditionDepth": 8,
+      "other": 200
+    },
+    "kinds": [
+      "text",
+      "paragraph",
+      "email",
+      "phone",
+      "number",
+      "website",
+      "dropdown",
+      "one",
+      "checkboxes",
+      "many",
+      "date",
+      "time",
+      "name",
+      "address",
+      "country",
+      "rating",
+      "scale",
+      "files",
+      "consent",
+      "heading",
+      "textblock",
+      "divider",
+      "page",
+      "hidden"
+    ],
+    "tests": [
+      "is",
+      "not",
+      "in",
+      "contains",
+      "empty",
+      "filled",
+      "over",
+      "under",
+      "before",
+      "after"
+    ]
+  },
+  "forms": {
+    "order": {
+      "key": "order-problem",
+      "becomes": {
+        "as": "ticket"
+      },
+      "fields": [
+        {
+          "id": "p1",
+          "kind": "page",
+          "name": "Your order"
+        },
+        {
+          "id": "what",
+          "kind": "one",
+          "label": "What went wrong",
+          "options": [
+            {
+              "value": "damaged",
+              "label": "Arrived damaged"
+            },
+            {
+              "value": "late",
+              "label": "It is late"
+            },
+            {
+              "value": "other",
+              "label": "Something else"
+            }
+          ]
+        },
+        {
+          "id": "total",
+          "kind": "number",
+          "label": "Order total"
+        },
+        {
+          "id": "sent",
+          "kind": "hidden"
+        },
+        {
+          "id": "p2",
+          "kind": "page",
+          "name": "What happened",
+          "show": {
+            "all": [
+              {
+                "field": "what",
+                "test": "not",
+                "value": "late"
+              }
+            ]
+          }
+        },
+        {
+          "id": "details",
+          "kind": "paragraph",
+          "label": "Tell us about it"
+        },
+        {
+          "id": "photos",
+          "kind": "files",
+          "label": "Photos of the damage",
+          "show": {
+            "all": [
+              {
+                "field": "what",
+                "test": "is",
+                "value": "damaged"
+              },
+              {
+                "field": "total",
+                "test": "over",
+                "value": "50"
+              }
+            ]
+          }
+        },
+        {
+          "id": "p3",
+          "kind": "page",
+          "name": "How to reach you"
+        },
+        {
+          "id": "email",
+          "kind": "email",
+          "label": "Your email",
+          "required": true
+        },
+        {
+          "id": "call",
+          "kind": "checkboxes",
+          "label": "Call me",
+          "options": [
+            {
+              "value": "yes",
+              "label": "Call me back about this"
+            }
+          ]
+        },
+        {
+          "id": "day",
+          "kind": "date",
+          "label": "Which day",
+          "required": true,
+          "show": {
+            "all": [
+              {
+                "field": "call",
+                "test": "is",
+                "value": "yes"
+              }
+            ]
+          }
+        },
+        {
+          "id": "at",
+          "kind": "time",
+          "label": "About what time"
+        },
+        {
+          "id": "agree",
+          "kind": "consent",
+          "required": true,
+          "text": "I agree"
+        }
+      ]
+    },
+    "sections": {
+      "becomes": {
+        "as": "chat"
+      },
+      "fields": [
+        {
+          "id": "type",
+          "kind": "one",
+          "label": "You are",
+          "options": [
+            {
+              "value": "personal",
+              "label": "A person"
+            },
+            {
+              "value": "business",
+              "label": "A business"
+            }
+          ]
+        },
+        {
+          "id": "name",
+          "kind": "name",
+          "label": "Your name",
+          "parts": 2
+        },
+        {
+          "id": "addr",
+          "kind": "address",
+          "label": "Address"
+        },
+        {
+          "id": "h1",
+          "kind": "heading",
+          "text": "Your business",
+          "show": {
+            "all": [
+              {
+                "field": "type",
+                "test": "is",
+                "value": "business"
+              }
+            ]
+          }
+        },
+        {
+          "id": "company",
+          "kind": "text",
+          "label": "Company"
+        },
+        {
+          "id": "vat",
+          "kind": "text",
+          "label": "VAT number",
+          "show": {
+            "all": [
+              {
+                "field": "company",
+                "test": "filled"
+              }
+            ]
+          }
+        },
+        {
+          "id": "h2",
+          "kind": "heading",
+          "text": "More"
+        },
+        {
+          "id": "note",
+          "kind": "paragraph",
+          "label": "Anything else"
+        },
+        {
+          "id": "loop-a",
+          "kind": "text",
+          "label": "A",
+          "show": {
+            "all": [
+              {
+                "field": "loop-b",
+                "test": "filled"
+              }
+            ]
+          }
+        },
+        {
+          "id": "loop-b",
+          "kind": "text",
+          "label": "B",
+          "show": {
+            "all": [
+              {
+                "field": "loop-a",
+                "test": "filled"
+              }
+            ]
+          }
+        },
+        {
+          "id": "self",
+          "kind": "text",
+          "label": "Self",
+          "show": {
+            "all": [
+              {
+                "field": "self",
+                "test": "filled"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "jumps": {
+      "becomes": {
+        "as": "chat"
+      },
+      "fields": [
+        {
+          "id": "p1",
+          "kind": "page",
+          "name": "About",
+          "next": [
+            {
+              "when": {
+                "all": [
+                  {
+                    "field": "kind",
+                    "test": "is",
+                    "value": "bug"
+                  }
+                ]
+              },
+              "to": "p3"
+            },
+            {
+              "when": null,
+              "to": "p1"
+            }
+          ]
+        },
+        {
+          "id": "kind",
+          "kind": "one",
+          "label": "What is it",
+          "options": [
+            {
+              "value": "bug",
+              "label": "A bug"
+            },
+            {
+              "value": "idea",
+              "label": "An idea"
+            }
+          ]
+        },
+        {
+          "id": "p2",
+          "kind": "page",
+          "name": "Your idea",
+          "next": [
+            {
+              "when": {
+                "all": []
+              },
+              "to": "p4"
+            }
+          ]
+        },
+        {
+          "id": "idea",
+          "kind": "paragraph",
+          "label": "Your idea"
+        },
+        {
+          "id": "p3",
+          "kind": "page",
+          "name": "The bug",
+          "next": [
+            {
+              "when": {
+                "all": []
+              },
+              "to": "missing"
+            }
+          ]
+        },
+        {
+          "id": "steps",
+          "kind": "paragraph",
+          "label": "What did you do"
+        },
+        {
+          "id": "p4",
+          "kind": "page",
+          "name": "Contact"
+        },
+        {
+          "id": "email",
+          "kind": "email",
+          "label": "Your email"
+        }
+      ]
+    },
+    "jump-hidden": {
+      "becomes": {
+        "as": "chat"
+      },
+      "fields": [
+        {
+          "id": "p1",
+          "kind": "page",
+          "name": "One",
+          "next": [
+            {
+              "when": {
+                "all": []
+              },
+              "to": "p3"
+            }
+          ]
+        },
+        {
+          "id": "x",
+          "kind": "text",
+          "label": "X"
+        },
+        {
+          "id": "p2",
+          "kind": "page",
+          "name": "Two"
+        },
+        {
+          "id": "y",
+          "kind": "text",
+          "label": "Y"
+        },
+        {
+          "id": "p3",
+          "kind": "page",
+          "name": "Three",
+          "show": {
+            "all": [
+              {
+                "field": "x",
+                "test": "filled"
+              }
+            ]
+          }
+        },
+        {
+          "id": "z",
+          "kind": "text",
+          "label": "Z"
+        }
+      ]
+    },
+    "hidden-start": {
+      "becomes": {
+        "as": "chat"
+      },
+      "fields": [
+        {
+          "id": "p0",
+          "kind": "page",
+          "name": "Intro",
+          "show": {
+            "all": [
+              {
+                "field": "skip",
+                "test": "empty"
+              }
+            ]
+          }
+        },
+        {
+          "id": "a",
+          "kind": "text",
+          "label": "A"
+        },
+        {
+          "id": "p1",
+          "kind": "page",
+          "name": "Main"
+        },
+        {
+          "id": "skip",
+          "kind": "text",
+          "label": "Skip"
+        }
+      ]
+    },
+    "opening": {
+      "fields": [
+        {
+          "id": "topic",
+          "kind": "text",
+          "label": "Topic"
+        },
+        {
+          "id": "p2",
+          "kind": "page",
+          "name": "Contact"
+        },
+        {
+          "id": "email",
+          "kind": "email",
+          "label": "Your email"
+        }
+      ]
+    },
+    "owner": {
+      "becomes": {
+        "as": "chat"
+      },
+      "fields": [
+        {
+          "id": "qty",
+          "kind": "number",
+          "label": "How many"
+        },
+        {
+          "id": "note",
+          "kind": "text",
+          "label": "Note"
+        },
+        {
+          "id": "secret",
+          "kind": "number",
+          "label": "Secret",
+          "show": {
+            "all": [
+              {
+                "field": "note",
+                "test": "is",
+                "value": "show"
+              }
+            ]
+          }
+        },
+        {
+          "id": "order",
+          "kind": "order",
+          "label": "Which order"
+        }
+      ]
+    }
+  },
+  "evaluate": [
+    {
+      "name": "an empty condition holds",
+      "form": "order",
+      "answers": {},
+      "condition": {},
+      "expect": true
+    },
+    {
+      "name": "no condition holds",
+      "form": "order",
+      "answers": {},
+      "condition": null,
+      "expect": true
+    },
+    {
+      "name": "an empty all holds",
+      "form": "order",
+      "answers": {},
+      "condition": {
+        "all": []
+      },
+      "expect": true
+    },
+    {
+      "name": "an empty any holds",
+      "form": "order",
+      "answers": {},
+      "condition": {
+        "any": []
+      },
+      "expect": true
+    },
+    {
+      "name": "is on a choice",
+      "form": "order",
+      "answers": {
+        "what": "damaged"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "what",
+            "test": "is",
+            "value": "damaged"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "is compares text trimmed and in lower case",
+      "form": "order",
+      "answers": {
+        "what": " Damaged "
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "what",
+            "test": "is",
+            "value": "damaged"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "is fails on another answer",
+      "form": "order",
+      "answers": {
+        "what": "late"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "what",
+            "test": "is",
+            "value": "damaged"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "not on another answer",
+      "form": "order",
+      "answers": {
+        "what": "late"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "what",
+            "test": "not",
+            "value": "damaged"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "not on an empty answer holds",
+      "form": "order",
+      "answers": {},
+      "condition": {
+        "all": [
+          {
+            "field": "what",
+            "test": "not",
+            "value": "damaged"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "is reads numbers as numbers",
+      "form": "order",
+      "answers": {
+        "total": "50"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "total",
+            "test": "is",
+            "value": "50.0"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "is reads a number answer against text",
+      "form": "order",
+      "answers": {
+        "total": 12
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "total",
+            "test": "is",
+            "value": "12"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "over",
+      "form": "order",
+      "answers": {
+        "total": "64.90"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "total",
+            "test": "over",
+            "value": "50"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "over is not equal",
+      "form": "order",
+      "answers": {
+        "total": "50"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "total",
+            "test": "over",
+            "value": "50"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "under",
+      "form": "order",
+      "answers": {
+        "total": "49.99"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "total",
+            "test": "under",
+            "value": 50
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "over on text that is no number fails",
+      "form": "order",
+      "answers": {
+        "total": "abc"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "total",
+            "test": "over",
+            "value": "1"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "under on text that is no number fails",
+      "form": "order",
+      "answers": {
+        "total": "abc"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "total",
+            "test": "under",
+            "value": "1"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "over on an empty answer fails",
+      "form": "order",
+      "answers": {},
+      "condition": {
+        "all": [
+          {
+            "field": "total",
+            "test": "over",
+            "value": "0"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "over a value that is no number fails",
+      "form": "order",
+      "answers": {
+        "total": "5"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "total",
+            "test": "over",
+            "value": "few"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "in one of the values",
+      "form": "order",
+      "answers": {
+        "what": "late"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "what",
+            "test": "in",
+            "value": [
+              "damaged",
+              "late"
+            ]
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "in none of the values",
+      "form": "order",
+      "answers": {
+        "what": "other"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "what",
+            "test": "in",
+            "value": [
+              "damaged",
+              "late"
+            ]
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "in with a value that is not a list reads it as a list of one",
+      "form": "order",
+      "answers": {
+        "what": "late"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "what",
+            "test": "in",
+            "value": "late"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "contains on text, in lower case",
+      "form": "order",
+      "answers": {
+        "details": "The LID is cracked"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "details",
+            "test": "contains",
+            "value": "lid"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "contains fails on text without it",
+      "form": "order",
+      "answers": {
+        "details": "The box is fine"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "details",
+            "test": "contains",
+            "value": "lid"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "is on a list asks whether it has the value",
+      "form": "order",
+      "answers": {
+        "call": [
+          "yes"
+        ]
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "call",
+            "test": "is",
+            "value": "yes"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "is on an empty list fails",
+      "form": "order",
+      "answers": {
+        "call": []
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "call",
+            "test": "is",
+            "value": "yes"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "contains on a list",
+      "form": "order",
+      "answers": {
+        "call": [
+          "yes"
+        ]
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "call",
+            "test": "contains",
+            "value": "YES"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "not on a list that has the value",
+      "form": "order",
+      "answers": {
+        "call": [
+          "yes"
+        ]
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "call",
+            "test": "not",
+            "value": "yes"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "in on a list: any of the values",
+      "form": "order",
+      "answers": {
+        "call": [
+          "yes"
+        ]
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "call",
+            "test": "in",
+            "value": [
+              "no",
+              "yes"
+            ]
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "over on a list counts its items",
+      "form": "order",
+      "answers": {
+        "call": [
+          "yes"
+        ]
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "call",
+            "test": "over",
+            "value": 0
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "under on a list counts its items",
+      "form": "order",
+      "answers": {
+        "call": [
+          "yes"
+        ]
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "call",
+            "test": "under",
+            "value": 1
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "empty on no answer",
+      "form": "order",
+      "answers": {},
+      "condition": {
+        "all": [
+          {
+            "field": "email",
+            "test": "empty"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "empty on blank text",
+      "form": "order",
+      "answers": {
+        "email": "   "
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "email",
+            "test": "empty"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "filled on text",
+      "form": "order",
+      "answers": {
+        "email": "lea@example.com"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "email",
+            "test": "filled"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "an empty list is empty",
+      "form": "order",
+      "answers": {
+        "call": []
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "call",
+            "test": "empty"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "a list of blank items is empty",
+      "form": "order",
+      "answers": {
+        "call": [
+          "",
+          " "
+        ]
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "call",
+            "test": "empty"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "a consent not agreed is empty",
+      "form": "order",
+      "answers": {
+        "agree": {
+          "agreed": false,
+          "words": "I agree",
+          "at": 1763500000
+        }
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "agree",
+            "test": "empty"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "a consent agreed is filled",
+      "form": "order",
+      "answers": {
+        "agree": {
+          "agreed": true,
+          "words": "I agree",
+          "at": 1763500000
+        }
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "agree",
+            "test": "filled"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "a box ticked is filled",
+      "form": "order",
+      "answers": {
+        "agree": true
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "agree",
+            "test": "filled"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "a box not ticked is empty",
+      "form": "order",
+      "answers": {
+        "agree": false
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "agree",
+            "test": "empty"
+          }
+        ]
+      },
+      "expect": true
+    },
+    { "name": "a no-break space alone is empty", "form": "order", "answers": { "email": " " }, "condition": { "all": [ { "field": "email", "test": "empty" } ] }, "expect": true },
+    { "name": "contains in lower case, accented capitals too", "form": "order", "answers": { "details": "Café ÉCOLE" }, "condition": { "all": [ { "field": "details", "test": "contains", "value": "école" } ] }, "expect": true },
+    { "name": "is in lower case, a Greek capital too", "form": "order", "answers": { "details": "ΕΛΕΝΗ" }, "condition": { "all": [ { "field": "details", "test": "is", "value": "ελενη" } ] }, "expect": true },
+    { "name": "digits of another script are no number", "form": "order", "answers": { "total": "١٢" }, "condition": { "all": [ { "field": "total", "test": "over", "value": "1" } ] }, "expect": false },
+    {
+      "name": "the number 0 is filled",
+      "form": "order",
+      "answers": {
+        "total": 0
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "total",
+            "test": "filled"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "before on dates",
+      "form": "order",
+      "answers": {
+        "call": [
+          "yes"
+        ],
+        "day": "2026-11-18"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "day",
+            "test": "before",
+            "value": "2026-12-01"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "after on dates",
+      "form": "order",
+      "answers": {
+        "call": [
+          "yes"
+        ],
+        "day": "2026-11-18"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "day",
+            "test": "after",
+            "value": "2026-12-01"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "before compares only its own kind",
+      "form": "order",
+      "answers": {
+        "call": [
+          "yes"
+        ],
+        "day": "2026-11-18"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "day",
+            "test": "before",
+            "value": "10:00"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "before on times, seconds read as 00",
+      "form": "order",
+      "answers": {
+        "at": "09:30"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "at",
+            "test": "before",
+            "value": "10:00:00"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "after on the same time fails",
+      "form": "order",
+      "answers": {
+        "at": "09:30"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "at",
+            "test": "after",
+            "value": "09:30:00"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "a time of one digit is no time",
+      "form": "order",
+      "answers": {
+        "at": "9:30"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "at",
+            "test": "before",
+            "value": "10:00"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "after on a date and time",
+      "form": "order",
+      "answers": {
+        "sent": "2026-11-18T10:00"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "sent",
+            "test": "after",
+            "value": "2026-11-18 09:59"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "a field hidden by its own condition reads empty",
+      "form": "order",
+      "answers": {
+        "call": [],
+        "day": "2026-11-18"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "day",
+            "test": "filled"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "a field hidden by its own condition is empty",
+      "form": "order",
+      "answers": {
+        "call": [],
+        "day": "2026-11-18"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "day",
+            "test": "empty"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "a field on a hidden page reads empty",
+      "form": "order",
+      "answers": {
+        "what": "late",
+        "details": "x"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "details",
+            "test": "filled"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "any of two",
+      "form": "order",
+      "answers": {
+        "what": "damaged",
+        "total": "120"
+      },
+      "condition": {
+        "any": [
+          {
+            "field": "what",
+            "test": "is",
+            "value": "late"
+          },
+          {
+            "field": "total",
+            "test": "over",
+            "value": "100"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "any of two, neither",
+      "form": "order",
+      "answers": {
+        "what": "damaged",
+        "total": "20"
+      },
+      "condition": {
+        "any": [
+          {
+            "field": "what",
+            "test": "is",
+            "value": "late"
+          },
+          {
+            "field": "total",
+            "test": "over",
+            "value": "100"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "all of two, one fails",
+      "form": "order",
+      "answers": {
+        "what": "damaged",
+        "total": "20"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "what",
+            "test": "is",
+            "value": "damaged"
+          },
+          {
+            "field": "total",
+            "test": "over",
+            "value": "100"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "a group of any inside all",
+      "form": "order",
+      "answers": {
+        "what": "damaged",
+        "total": "20",
+        "call": [
+          "yes"
+        ]
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "what",
+            "test": "is",
+            "value": "damaged"
+          },
+          {
+            "any": [
+              {
+                "field": "total",
+                "test": "over",
+                "value": "100"
+              },
+              {
+                "field": "call",
+                "test": "is",
+                "value": "yes"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "a group of any inside all, neither",
+      "form": "order",
+      "answers": {
+        "what": "damaged",
+        "total": "20",
+        "call": []
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "what",
+            "test": "is",
+            "value": "damaged"
+          },
+          {
+            "any": [
+              {
+                "field": "total",
+                "test": "over",
+                "value": "100"
+              },
+              {
+                "field": "call",
+                "test": "is",
+                "value": "yes"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "a group of all inside any",
+      "form": "order",
+      "answers": {
+        "what": "late",
+        "total": "5"
+      },
+      "condition": {
+        "any": [
+          {
+            "all": [
+              {
+                "field": "what",
+                "test": "is",
+                "value": "late"
+              },
+              {
+                "field": "total",
+                "test": "under",
+                "value": "10"
+              }
+            ]
+          },
+          {
+            "field": "what",
+            "test": "is",
+            "value": "other"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "a test of an unknown kind fails",
+      "form": "order",
+      "answers": {
+        "total": "5"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "total",
+            "test": "between",
+            "value": "1"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "a test with no field fails",
+      "form": "order",
+      "answers": {},
+      "condition": {
+        "all": [
+          {
+            "test": "empty"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "a field not in the form is never filled",
+      "form": "order",
+      "answers": {
+        "gone": "x"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "gone",
+            "test": "filled"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "a field not in the form is empty",
+      "form": "order",
+      "answers": {
+        "gone": "x"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "gone",
+            "test": "empty"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "a part by a dot",
+      "form": "sections",
+      "answers": {
+        "name": {
+          "first": "Ann",
+          "last": "Lee"
+        }
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "name.first",
+            "test": "is",
+            "value": "ann"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "a name of blank parts is empty",
+      "form": "sections",
+      "answers": {
+        "name": {
+          "first": "",
+          "last": " "
+        }
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "name",
+            "test": "filled"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "a part of an answer with no parts reads empty",
+      "form": "sections",
+      "answers": {
+        "name": "Ann Lee"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "name.first",
+            "test": "empty"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "an answer of parts is never is",
+      "form": "sections",
+      "answers": {
+        "name": {
+          "first": "Ann"
+        }
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "name",
+            "test": "is",
+            "value": "Ann"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "the country of an address",
+      "form": "sections",
+      "answers": {
+        "addr": {
+          "line": "Harbour Lane 14",
+          "city": "Porto",
+          "country": "PT"
+        }
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "addr.country",
+            "test": "is",
+            "value": "pt"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "a field of a hidden section reads empty",
+      "form": "sections",
+      "answers": {
+        "type": "personal",
+        "company": "Acme"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "company",
+            "test": "filled"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "a field of a section shown",
+      "form": "sections",
+      "answers": {
+        "type": "business",
+        "company": "Acme"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "company",
+            "test": "filled"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "a field shown by a hidden field is hidden too",
+      "form": "sections",
+      "answers": {
+        "type": "personal",
+        "company": "Acme",
+        "vat": "PT1"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "vat",
+            "test": "filled"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "two fields shown by each other both read hidden",
+      "form": "sections",
+      "answers": {
+        "loop-a": "x",
+        "loop-b": "y"
+      },
+      "condition": {
+        "any": [
+          {
+            "field": "loop-a",
+            "test": "filled"
+          },
+          {
+            "field": "loop-b",
+            "test": "filled"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "a field shown when itself is filled reads hidden",
+      "form": "sections",
+      "answers": {
+        "self": "x"
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "self",
+            "test": "filled"
+          }
+        ]
+      },
+      "expect": false
+    },
+    {
+      "name": "a part of an owner's kind",
+      "form": "owner",
+      "answers": {
+        "order": {
+          "total": 64.9,
+          "state": "completed"
+        }
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "order.total",
+            "test": "over",
+            "value": "50"
+          },
+          {
+            "field": "order.state",
+            "test": "is",
+            "value": "completed"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "the products of an owner's kind, a list",
+      "form": "owner",
+      "answers": {
+        "order": {
+          "total": 64.9,
+          "products": [
+            "12",
+            "40"
+          ]
+        }
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "order.products",
+            "test": "contains",
+            "value": "40"
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "name": "a part an owner's answer has not reads empty",
+      "form": "owner",
+      "answers": {
+        "order": {
+          "total": 64.9
+        }
+      },
+      "condition": {
+        "all": [
+          {
+            "field": "order.constructor",
+            "test": "empty"
+          }
+        ]
+      },
+      "expect": true
+    }
+  ],
+  "visible": [
+    {
+      "name": "every page and the fields with no condition",
+      "form": "order",
+      "answers": {},
+      "expect": {
+        "pages": [
+          "p1",
+          "p2",
+          "p3"
+        ],
+        "fields": [
+          "what",
+          "total",
+          "sent",
+          "details",
+          "email",
+          "call",
+          "at",
+          "agree"
+        ]
+      }
+    },
+    {
+      "name": "a page hidden by its condition is skipped",
+      "form": "order",
+      "answers": {
+        "what": "late"
+      },
+      "expect": {
+        "pages": [
+          "p1",
+          "p3"
+        ],
+        "fields": [
+          "what",
+          "total",
+          "sent",
+          "email",
+          "call",
+          "at",
+          "agree"
+        ]
+      }
+    },
+    {
+      "name": "fields shown by their conditions",
+      "form": "order",
+      "answers": {
+        "what": "damaged",
+        "total": "64.90",
+        "call": [
+          "yes"
+        ]
+      },
+      "expect": {
+        "pages": [
+          "p1",
+          "p2",
+          "p3"
+        ],
+        "fields": [
+          "what",
+          "total",
+          "sent",
+          "details",
+          "photos",
+          "email",
+          "call",
+          "day",
+          "at",
+          "agree"
+        ]
+      }
+    },
+    {
+      "name": "all of a condition must hold",
+      "form": "order",
+      "answers": {
+        "what": "damaged",
+        "total": "40"
+      },
+      "expect": {
+        "pages": [
+          "p1",
+          "p2",
+          "p3"
+        ],
+        "fields": [
+          "what",
+          "total",
+          "sent",
+          "details",
+          "email",
+          "call",
+          "at",
+          "agree"
+        ]
+      }
+    },
+    {
+      "name": "a form with no page field is the opening page alone, its sections hidden by their headings",
+      "form": "sections",
+      "answers": {},
+      "expect": {
+        "pages": [
+          ""
+        ],
+        "fields": [
+          "type",
+          "name",
+          "addr",
+          "h2",
+          "note"
+        ]
+      }
+    },
+    {
+      "name": "a section shown",
+      "form": "sections",
+      "answers": {
+        "type": "business",
+        "company": "Acme"
+      },
+      "expect": {
+        "pages": [
+          ""
+        ],
+        "fields": [
+          "type",
+          "name",
+          "addr",
+          "h1",
+          "company",
+          "vat",
+          "h2",
+          "note"
+        ]
+      }
+    },
+    {
+      "name": "a section shown, a field in it hidden",
+      "form": "sections",
+      "answers": {
+        "type": "business"
+      },
+      "expect": {
+        "pages": [
+          ""
+        ],
+        "fields": [
+          "type",
+          "name",
+          "addr",
+          "h1",
+          "company",
+          "h2",
+          "note"
+        ]
+      }
+    },
+    {
+      "name": "a jump forward",
+      "form": "jumps",
+      "answers": {
+        "kind": "bug"
+      },
+      "expect": {
+        "pages": [
+          "p1",
+          "p3",
+          "p4"
+        ],
+        "fields": [
+          "kind",
+          "steps",
+          "email"
+        ]
+      }
+    },
+    {
+      "name": "a jump back is passed over, another page jumps",
+      "form": "jumps",
+      "answers": {
+        "kind": "idea"
+      },
+      "expect": {
+        "pages": [
+          "p1",
+          "p2",
+          "p4"
+        ],
+        "fields": [
+          "kind",
+          "idea",
+          "email"
+        ]
+      }
+    },
+    {
+      "name": "no answer, the pages in order and their jumps",
+      "form": "jumps",
+      "answers": {},
+      "expect": {
+        "pages": [
+          "p1",
+          "p2",
+          "p4"
+        ],
+        "fields": [
+          "kind",
+          "idea",
+          "email"
+        ]
+      }
+    },
+    {
+      "name": "a jump to a hidden page is passed over",
+      "form": "jump-hidden",
+      "answers": {},
+      "expect": {
+        "pages": [
+          "p1",
+          "p2"
+        ],
+        "fields": [
+          "x",
+          "y"
+        ]
+      }
+    },
+    {
+      "name": "a jump to a page shown",
+      "form": "jump-hidden",
+      "answers": {
+        "x": "1"
+      },
+      "expect": {
+        "pages": [
+          "p1",
+          "p3"
+        ],
+        "fields": [
+          "x",
+          "z"
+        ]
+      }
+    },
+    {
+      "name": "a first page hidden starts at the next",
+      "form": "hidden-start",
+      "answers": {
+        "skip": "x"
+      },
+      "expect": {
+        "pages": [
+          "p1"
+        ],
+        "fields": [
+          "skip"
+        ]
+      }
+    },
+    {
+      "name": "a first page shown",
+      "form": "hidden-start",
+      "answers": {},
+      "expect": {
+        "pages": [
+          "p0",
+          "p1"
+        ],
+        "fields": [
+          "a",
+          "skip"
+        ]
+      }
+    },
+    {
+      "name": "fields before the first page field are on the opening page",
+      "form": "opening",
+      "answers": {},
+      "expect": {
+        "pages": [
+          "",
+          "p2"
+        ],
+        "fields": [
+          "topic",
+          "email"
+        ]
+      }
+    },
+    {
+      "name": "a form with no fields has no page",
+      "form": {
+        "fields": []
+      },
+      "answers": {},
+      "expect": {
+        "pages": [],
+        "fields": []
+      }
+    },
+    {
+      "name": "a field of its id and kind alone",
+      "form": {
+        "fields": [
+          {
+            "id": "a",
+            "kind": "text"
+          }
+        ]
+      },
+      "answers": {},
+      "expect": {
+        "pages": [
+          ""
+        ],
+        "fields": [
+          "a"
+        ]
+      }
+    },
+    {
+      "name": "a field shown by another",
+      "form": "owner",
+      "answers": {
+        "note": "show"
+      },
+      "expect": {
+        "pages": [
+          ""
+        ],
+        "fields": [
+          "qty",
+          "note",
+          "secret",
+          "order"
+        ]
+      }
+    },
+    {
+      "name": "a field hidden by another",
+      "form": "owner",
+      "answers": {
+        "note": "hide"
+      },
+      "expect": {
+        "pages": [
+          ""
+        ],
+        "fields": [
+          "qty",
+          "note",
+          "order"
+        ]
+      }
+    }
+  ],
+  "nextPage": [
+    {
+      "name": "a jump that holds",
+      "form": "jumps",
+      "page": "p1",
+      "answers": {
+        "kind": "bug"
+      },
+      "expect": "p3"
+    },
+    {
+      "name": "a jump back is passed over",
+      "form": "jumps",
+      "page": "p1",
+      "answers": {
+        "kind": "idea"
+      },
+      "expect": "p2"
+    },
+    {
+      "name": "an empty condition always jumps",
+      "form": "jumps",
+      "page": "p2",
+      "answers": {},
+      "expect": "p4"
+    },
+    {
+      "name": "a jump to a missing page is passed over",
+      "form": "jumps",
+      "page": "p3",
+      "answers": {},
+      "expect": "p4"
+    },
+    {
+      "name": "the last page",
+      "form": "jumps",
+      "page": "p4",
+      "answers": {},
+      "expect": null
+    },
+    {
+      "name": "a page not in the form",
+      "form": "jumps",
+      "page": "nope",
+      "answers": {},
+      "expect": null
+    },
+    {
+      "name": "a hidden page is skipped",
+      "form": "order",
+      "page": "p1",
+      "answers": {
+        "what": "late"
+      },
+      "expect": "p3"
+    },
+    {
+      "name": "the next page in order",
+      "form": "order",
+      "page": "p1",
+      "answers": {},
+      "expect": "p2"
+    },
+    {
+      "name": "from the opening page",
+      "form": "opening",
+      "page": "",
+      "answers": {},
+      "expect": "p2"
+    },
+    {
+      "name": "a jump to a hidden page passes to the next page",
+      "form": "jump-hidden",
+      "page": "p1",
+      "answers": {},
+      "expect": "p2"
+    },
+    {
+      "name": "a jump to a page shown",
+      "form": "jump-hidden",
+      "page": "p1",
+      "answers": {
+        "x": "1"
+      },
+      "expect": "p3"
+    },
+    {
+      "name": "the last page shown",
+      "form": "jump-hidden",
+      "page": "p2",
+      "answers": {},
+      "expect": null
+    },
+    {
+      "name": "a form with no page field has no next",
+      "form": "sections",
+      "page": "",
+      "answers": {},
+      "expect": null
+    }
+  ],
+  "checkAnswer": [
+    {
+      "name": "a line not given and not required",
+      "field": {
+        "id": "a",
+        "kind": "text"
+      },
+      "value": "",
+      "expect": null
+    },
+    {
+      "name": "a line required and not given",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "required": true
+      },
+      "value": "",
+      "expect": "required"
+    },
+    {
+      "name": "a line of spaces is not given",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "required": true
+      },
+      "value": "   ",
+      "expect": "required"
+    },
+    {
+      "name": "a line given no answer at all",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "required": true
+      },
+      "value": null,
+      "expect": "required"
+    },
+    {
+      "name": "shorter than the shortest",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "min": 6
+        }
+      },
+      "value": "abc",
+      "expect": "too_short"
+    },
+    {
+      "name": "longer than the longest",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "max": 3
+        }
+      },
+      "value": "abcd",
+      "expect": "too_long"
+    },
+    {
+      "name": "lengths in characters, an emoji one",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "max": 3
+        }
+      },
+      "value": "😀😀😀",
+      "expect": null
+    },
+    {
+      "name": "a length counted trimmed",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "max": 3
+        }
+      },
+      "value": "  abc  ",
+      "expect": null
+    },
+    {
+      "name": "a number as a line",
+      "field": {
+        "id": "a",
+        "kind": "text"
+      },
+      "value": 12,
+      "expect": null
+    },
+    {
+      "name": "a list as a line",
+      "field": {
+        "id": "a",
+        "kind": "text"
+      },
+      "value": [
+        "x"
+      ],
+      "expect": "invalid"
+    },
+    {
+      "name": "letters with a hyphen and an apostrophe",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "letters"
+        }
+      },
+      "value": "Anna-Lee O'Brien",
+      "expect": null
+    },
+    {
+      "name": "letters of any language",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "letters"
+        }
+      },
+      "value": "Zoë Müller Łukasz",
+      "expect": null
+    },
+    {
+      "name": "letters with a digit",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "letters"
+        }
+      },
+      "value": "Anna2",
+      "expect": "letters"
+    },
+    {
+      "name": "digits",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "digits"
+        }
+      },
+      "value": "12345",
+      "expect": null
+    },
+    { "name": "digits of another script are not digits", "field": { "id": "a", "kind": "text", "checks": { "shape": "digits" } }, "value": "١٢٣", "expect": "digits" },
+    { "name": "a number in digits of another script is no number", "field": { "id": "n", "kind": "number" }, "value": "١٢", "expect": "number" },
+    { "name": "letters of the Greek alphabet", "field": { "id": "a", "kind": "text", "checks": { "shape": "letters" } }, "value": "Ελένη Παπαδοπούλου", "expect": null },
+    { "name": "a line of no-break spaces is not given", "field": { "id": "a", "kind": "text", "required": true }, "value": "  ", "expect": "required" },
+    {
+      "name": "digits with a space",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "digits"
+        }
+      },
+      "value": "12 345",
+      "expect": "digits"
+    },
+    {
+      "name": "a postcode with a hyphen",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "postcode"
+        }
+      },
+      "value": "4000-123",
+      "expect": null
+    },
+    {
+      "name": "a postcode with a space",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "postcode"
+        }
+      },
+      "value": "SW1A 1AA",
+      "expect": null
+    },
+    {
+      "name": "a postcode of signs",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "postcode"
+        }
+      },
+      "value": "!",
+      "expect": "postcode"
+    },
+    {
+      "name": "a postcode too long",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "postcode"
+        }
+      },
+      "value": "12345678901",
+      "expect": "postcode"
+    },
+    {
+      "name": "a pattern of one's own",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "custom",
+          "pattern": "KB-[0-9]{4}"
+        }
+      },
+      "value": "KB-1094",
+      "expect": null
+    },
+    {
+      "name": "a pattern of one's own, the whole answer",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "custom",
+          "pattern": "KB-[0-9]{4}"
+        }
+      },
+      "value": "KB-10945",
+      "expect": "pattern"
+    },
+    {
+      "name": "a pattern of one's own is in its case",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "custom",
+          "pattern": "KB-[0-9]{4}"
+        }
+      },
+      "value": "kb-1094",
+      "expect": "pattern"
+    },
+    {
+      "name": "a pattern of alternatives",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "custom",
+          "pattern": "yes|no"
+        }
+      },
+      "value": "no",
+      "expect": null
+    },
+    {
+      "name": "a pattern of alternatives, the whole answer",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "custom",
+          "pattern": "yes|no"
+        }
+      },
+      "value": "nope",
+      "expect": "pattern"
+    },
+    {
+      "name": "a slow pattern is refused and checks nothing",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "custom",
+          "pattern": "(a+)+"
+        }
+      },
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaa!",
+      "expect": null
+    },
+    {
+      "name": "a slow pattern in two groups is refused",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "custom",
+          "pattern": "((a*))*b"
+        }
+      },
+      "value": "zzz",
+      "expect": null
+    },
+    {
+      "name": "a repeated group of alternatives is refused",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "custom",
+          "pattern": "(a|aa)+"
+        }
+      },
+      "value": "zzz",
+      "expect": null
+    },
+    {
+      "name": "a plus in a class of a repeated group is taken",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "custom",
+          "pattern": "([+0-9])+"
+        }
+      },
+      "value": "zzz",
+      "expect": "pattern"
+    },
+    {
+      "name": "a pattern with lookbehind is refused",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "custom",
+          "pattern": "(?<=a)b"
+        }
+      },
+      "value": "zzz",
+      "expect": null
+    },
+    {
+      "name": "a broken pattern is refused",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "shape": "custom",
+          "pattern": "([a-z"
+        }
+      },
+      "value": "zzz",
+      "expect": null
+    },
+    {
+      "name": "an answer longer than a pattern tests fails it",
+      "field": {
+        "id": "a",
+        "kind": "paragraph",
+        "checks": {
+          "shape": "custom",
+          "pattern": "a+"
+        }
+      },
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expect": "pattern"
+    },
+    {
+      "name": "a line longer than any line",
+      "field": {
+        "id": "a",
+        "kind": "text",
+        "checks": {
+          "max": 5000
+        }
+      },
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expect": "too_long"
+    },
+    {
+      "name": "an email",
+      "field": {
+        "id": "e",
+        "kind": "email"
+      },
+      "value": "lea@example.com",
+      "expect": null
+    },
+    {
+      "name": "an email with no point after the at",
+      "field": {
+        "id": "e",
+        "kind": "email"
+      },
+      "value": "lea@example",
+      "expect": "email"
+    },
+    {
+      "name": "an email with a space",
+      "field": {
+        "id": "e",
+        "kind": "email"
+      },
+      "value": "lea@ex ample.com",
+      "expect": "email"
+    },
+    {
+      "name": "an email with nothing before the at",
+      "field": {
+        "id": "e",
+        "kind": "email"
+      },
+      "value": "@example.com",
+      "expect": "email"
+    },
+    {
+      "name": "an email with two ats",
+      "field": {
+        "id": "e",
+        "kind": "email"
+      },
+      "value": "lea@@example.com",
+      "expect": "email"
+    },
+    {
+      "name": "an email with two points together",
+      "field": {
+        "id": "e",
+        "kind": "email"
+      },
+      "value": "lea@example..com",
+      "expect": "email"
+    },
+    {
+      "name": "an email of a domain that looks wrong is still an email",
+      "field": {
+        "id": "e",
+        "kind": "email"
+      },
+      "value": "lea.moreau@example.con",
+      "expect": null
+    },
+    {
+      "name": "a phone with a plus and spaces",
+      "field": {
+        "id": "p",
+        "kind": "phone"
+      },
+      "value": "+351 912 345 678",
+      "expect": null
+    },
+    {
+      "name": "a phone with parentheses and a hyphen",
+      "field": {
+        "id": "p",
+        "kind": "phone"
+      },
+      "value": "(555) 123-4567",
+      "expect": null
+    },
+    {
+      "name": "a phone of five digits",
+      "field": {
+        "id": "p",
+        "kind": "phone"
+      },
+      "value": "12345",
+      "expect": "phone"
+    },
+    {
+      "name": "a phone of sixteen digits",
+      "field": {
+        "id": "p",
+        "kind": "phone"
+      },
+      "value": "1234567890123456",
+      "expect": "phone"
+    },
+    {
+      "name": "a phone with letters",
+      "field": {
+        "id": "p",
+        "kind": "phone"
+      },
+      "value": "+1 555 CALL",
+      "expect": "phone"
+    },
+    {
+      "name": "a website without its scheme",
+      "field": {
+        "id": "w",
+        "kind": "website"
+      },
+      "value": "example.com",
+      "expect": null
+    },
+    {
+      "name": "a website with a path and a query",
+      "field": {
+        "id": "w",
+        "kind": "website"
+      },
+      "value": "https://example.com/path?x=1",
+      "expect": null
+    },
+    {
+      "name": "a website of letters of any language",
+      "field": {
+        "id": "w",
+        "kind": "website"
+      },
+      "value": "https://café.example",
+      "expect": null
+    },
+    {
+      "name": "a website with no point",
+      "field": {
+        "id": "w",
+        "kind": "website"
+      },
+      "value": "http://localhost",
+      "expect": "website"
+    },
+    {
+      "name": "a website of words",
+      "field": {
+        "id": "w",
+        "kind": "website"
+      },
+      "value": "not a site",
+      "expect": "website"
+    },
+    {
+      "name": "a website of another scheme",
+      "field": {
+        "id": "w",
+        "kind": "website"
+      },
+      "value": "ftp://example.com",
+      "expect": "website"
+    },
+    {
+      "name": "a number as text",
+      "field": {
+        "id": "n",
+        "kind": "number"
+      },
+      "value": "12.5",
+      "expect": null
+    },
+    {
+      "name": "a number",
+      "field": {
+        "id": "n",
+        "kind": "number"
+      },
+      "value": 5,
+      "expect": null
+    },
+    {
+      "name": "a number under 0",
+      "field": {
+        "id": "n",
+        "kind": "number"
+      },
+      "value": "-3",
+      "expect": null
+    },
+    {
+      "name": "a number of words",
+      "field": {
+        "id": "n",
+        "kind": "number"
+      },
+      "value": "abc",
+      "expect": "number"
+    },
+    {
+      "name": "a number with an exponent is not taken",
+      "field": {
+        "id": "n",
+        "kind": "number"
+      },
+      "value": "1e3",
+      "expect": "number"
+    },
+    {
+      "name": "a number under the lowest",
+      "field": {
+        "id": "n",
+        "kind": "number",
+        "checks": {
+          "min": 1
+        }
+      },
+      "value": "0",
+      "expect": "too_low"
+    },
+    {
+      "name": "a number over the highest",
+      "field": {
+        "id": "n",
+        "kind": "number",
+        "checks": {
+          "max": 10
+        }
+      },
+      "value": "11",
+      "expect": "too_high"
+    },
+    {
+      "name": "a number at the highest",
+      "field": {
+        "id": "n",
+        "kind": "number",
+        "checks": {
+          "min": 1,
+          "max": 10
+        }
+      },
+      "value": "10",
+      "expect": null
+    },
+    {
+      "name": "a date",
+      "field": {
+        "id": "d",
+        "kind": "date"
+      },
+      "value": "2026-02-28",
+      "expect": null
+    },
+    {
+      "name": "a 29 February of no leap year",
+      "field": {
+        "id": "d",
+        "kind": "date"
+      },
+      "value": "2026-02-29",
+      "expect": "date"
+    },
+    {
+      "name": "a 29 February of a leap year",
+      "field": {
+        "id": "d",
+        "kind": "date"
+      },
+      "value": "2024-02-29",
+      "expect": null
+    },
+    {
+      "name": "a 29 February of a century",
+      "field": {
+        "id": "d",
+        "kind": "date"
+      },
+      "value": "2100-02-29",
+      "expect": "date"
+    },
+    {
+      "name": "a 29 February of a fourth century",
+      "field": {
+        "id": "d",
+        "kind": "date"
+      },
+      "value": "2000-02-29",
+      "expect": null
+    },
+    {
+      "name": "a thirteenth month",
+      "field": {
+        "id": "d",
+        "kind": "date"
+      },
+      "value": "2026-13-01",
+      "expect": "date"
+    },
+    {
+      "name": "a 31 April",
+      "field": {
+        "id": "d",
+        "kind": "date"
+      },
+      "value": "2026-04-31",
+      "expect": "date"
+    },
+    {
+      "name": "a date written another way",
+      "field": {
+        "id": "d",
+        "kind": "date"
+      },
+      "value": "18/11/2026",
+      "expect": "date"
+    },
+    {
+      "name": "a time",
+      "field": {
+        "id": "t",
+        "kind": "time"
+      },
+      "value": "09:30",
+      "expect": null
+    },
+    {
+      "name": "a time with seconds",
+      "field": {
+        "id": "t",
+        "kind": "time"
+      },
+      "value": "23:59:59",
+      "expect": null
+    },
+    {
+      "name": "24 hours",
+      "field": {
+        "id": "t",
+        "kind": "time"
+      },
+      "value": "24:00",
+      "expect": "time"
+    },
+    {
+      "name": "a time of one digit",
+      "field": {
+        "id": "t",
+        "kind": "time"
+      },
+      "value": "9:30",
+      "expect": "time"
+    },
+    {
+      "name": "one of the options",
+      "field": {
+        "id": "o",
+        "kind": "one",
+        "options": [
+          {
+            "value": "damaged",
+            "label": "Damaged"
+          },
+          {
+            "value": "late",
+            "label": "Late"
+          }
+        ]
+      },
+      "value": "late",
+      "expect": null
+    },
+    {
+      "name": "not one of the options",
+      "field": {
+        "id": "o",
+        "kind": "one",
+        "options": [
+          {
+            "value": "damaged",
+            "label": "Damaged"
+          },
+          {
+            "value": "late",
+            "label": "Late"
+          }
+        ]
+      },
+      "value": "other",
+      "expect": "option"
+    },
+    {
+      "name": "one of the options of a dropdown",
+      "field": {
+        "id": "o",
+        "kind": "dropdown",
+        "options": [
+          {
+            "value": "1",
+            "label": "One"
+          }
+        ]
+      },
+      "value": 1,
+      "expect": null
+    },
+    {
+      "name": "a choice with no options takes any",
+      "field": {
+        "id": "o",
+        "kind": "one"
+      },
+      "value": "x",
+      "expect": null
+    },
+    {
+      "name": "words of Other on one of with other",
+      "field": {
+        "id": "o",
+        "kind": "one",
+        "other": true,
+        "options": [
+          {
+            "value": "damaged",
+            "label": "Damaged"
+          }
+        ]
+      },
+      "value": "The box was wet",
+      "expect": null
+    },
+    {
+      "name": "Other picked on a page, its words posted apart",
+      "field": {
+        "id": "o",
+        "kind": "one",
+        "other": true,
+        "options": [
+          {
+            "value": "damaged",
+            "label": "Damaged"
+          }
+        ]
+      },
+      "value": "__other",
+      "expect": null
+    },
+    {
+      "name": "words of Other past the longest",
+      "field": {
+        "id": "o",
+        "kind": "one",
+        "other": true,
+        "options": [
+          {
+            "value": "damaged",
+            "label": "Damaged"
+          }
+        ]
+      },
+      "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expect": "too_long"
+    },
+    {
+      "name": "other on a dropdown takes no words of its own",
+      "field": {
+        "id": "o",
+        "kind": "dropdown",
+        "other": true,
+        "options": [
+          {
+            "value": "damaged",
+            "label": "Damaged"
+          }
+        ]
+      },
+      "value": "The box was wet",
+      "expect": "option"
+    },
+    {
+      "name": "required one of with other and nothing given",
+      "field": {
+        "id": "o",
+        "kind": "one",
+        "other": true,
+        "required": true,
+        "options": [
+          {
+            "value": "damaged",
+            "label": "Damaged"
+          }
+        ]
+      },
+      "value": " ",
+      "expect": "required"
+    },
+    {
+      "name": "checkboxes with other and one item of words",
+      "field": {
+        "id": "c",
+        "kind": "checkboxes",
+        "other": true,
+        "options": [
+          {
+            "value": "a",
+            "label": "A"
+          }
+        ]
+      },
+      "value": [
+        "a",
+        "Something else"
+      ],
+      "expect": null
+    },
+    {
+      "name": "checkboxes with other and two items of words",
+      "field": {
+        "id": "c",
+        "kind": "checkboxes",
+        "other": true,
+        "options": [
+          {
+            "value": "a",
+            "label": "A"
+          }
+        ]
+      },
+      "value": [
+        "One thing",
+        "Another"
+      ],
+      "expect": "option"
+    },
+    {
+      "name": "checkboxes of the options",
+      "field": {
+        "id": "c",
+        "kind": "checkboxes",
+        "options": [
+          {
+            "value": "a",
+            "label": "A"
+          },
+          {
+            "value": "b",
+            "label": "B"
+          },
+          {
+            "value": "c",
+            "label": "C"
+          }
+        ]
+      },
+      "value": [
+        "a",
+        "b"
+      ],
+      "expect": null
+    },
+    {
+      "name": "checkboxes with one not of the options",
+      "field": {
+        "id": "c",
+        "kind": "checkboxes",
+        "options": [
+          {
+            "value": "a",
+            "label": "A"
+          },
+          {
+            "value": "b",
+            "label": "B"
+          }
+        ]
+      },
+      "value": [
+        "a",
+        "z"
+      ],
+      "expect": "option"
+    },
+    {
+      "name": "fewer checkboxes than the fewest",
+      "field": {
+        "id": "c",
+        "kind": "checkboxes",
+        "checks": {
+          "min": 2
+        },
+        "options": [
+          {
+            "value": "a",
+            "label": "A"
+          },
+          {
+            "value": "b",
+            "label": "B"
+          }
+        ]
+      },
+      "value": [
+        "a"
+      ],
+      "expect": "too_few"
+    },
+    {
+      "name": "more checkboxes than the most",
+      "field": {
+        "id": "c",
+        "kind": "many",
+        "checks": {
+          "max": 1
+        },
+        "options": [
+          {
+            "value": "a",
+            "label": "A"
+          },
+          {
+            "value": "b",
+            "label": "B"
+          }
+        ]
+      },
+      "value": [
+        "a",
+        "b"
+      ],
+      "expect": "too_many"
+    },
+    {
+      "name": "checkboxes required, none ticked",
+      "field": {
+        "id": "c",
+        "kind": "checkboxes",
+        "required": true,
+        "options": [
+          {
+            "value": "a",
+            "label": "A"
+          }
+        ]
+      },
+      "value": [],
+      "expect": "required"
+    },
+    {
+      "name": "checkboxes required, blank items",
+      "field": {
+        "id": "c",
+        "kind": "checkboxes",
+        "required": true,
+        "options": [
+          {
+            "value": "a",
+            "label": "A"
+          }
+        ]
+      },
+      "value": [
+        "",
+        ""
+      ],
+      "expect": "required"
+    },
+    {
+      "name": "checkboxes given as text",
+      "field": {
+        "id": "c",
+        "kind": "checkboxes",
+        "options": [
+          {
+            "value": "a",
+            "label": "A"
+          }
+        ]
+      },
+      "value": "a",
+      "expect": "invalid"
+    },
+    {
+      "name": "a name of two parts, the last missing",
+      "field": {
+        "id": "n",
+        "kind": "name",
+        "parts": 2,
+        "required": true
+      },
+      "value": {
+        "first": "Ann",
+        "last": ""
+      },
+      "expect": "required"
+    },
+    {
+      "name": "a name of two parts",
+      "field": {
+        "id": "n",
+        "kind": "name",
+        "parts": 2,
+        "required": true
+      },
+      "value": {
+        "first": "Ann",
+        "last": "Lee"
+      },
+      "expect": null
+    },
+    {
+      "name": "a name of one box",
+      "field": {
+        "id": "n",
+        "kind": "name",
+        "required": true
+      },
+      "value": "Ann Lee",
+      "expect": null
+    },
+    {
+      "name": "a name of one box not given",
+      "field": {
+        "id": "n",
+        "kind": "name",
+        "required": true
+      },
+      "value": "",
+      "expect": "required"
+    },
+    {
+      "name": "a name with a part that is no text",
+      "field": {
+        "id": "n",
+        "kind": "name",
+        "parts": 2
+      },
+      "value": {
+        "first": 5
+      },
+      "expect": "invalid"
+    },
+    {
+      "name": "an address",
+      "field": {
+        "id": "a",
+        "kind": "address",
+        "required": true
+      },
+      "value": {
+        "line": "Harbour Lane 14",
+        "city": "Porto",
+        "postcode": "4000-123",
+        "region": "",
+        "country": "PT"
+      },
+      "expect": null
+    },
+    {
+      "name": "an address required, no city",
+      "field": {
+        "id": "a",
+        "kind": "address",
+        "required": true
+      },
+      "value": {
+        "line": "Harbour Lane 14",
+        "city": "",
+        "country": "PT"
+      },
+      "expect": "required"
+    },
+    {
+      "name": "an address with a country by its name",
+      "field": {
+        "id": "a",
+        "kind": "address"
+      },
+      "value": {
+        "line": "Harbour Lane 14",
+        "city": "Porto",
+        "country": "Portugal"
+      },
+      "expect": "country"
+    },
+    {
+      "name": "an address not required, not given",
+      "field": {
+        "id": "a",
+        "kind": "address"
+      },
+      "value": {},
+      "expect": null
+    },
+    {
+      "name": "a country",
+      "field": {
+        "id": "c",
+        "kind": "country"
+      },
+      "value": "PT",
+      "expect": null
+    },
+    {
+      "name": "a country in lower case",
+      "field": {
+        "id": "c",
+        "kind": "country"
+      },
+      "value": "pt",
+      "expect": "country"
+    },
+    {
+      "name": "a country of three letters",
+      "field": {
+        "id": "c",
+        "kind": "country"
+      },
+      "value": "PRT",
+      "expect": "country"
+    },
+    {
+      "name": "a rating of five stars of five",
+      "field": {
+        "id": "r",
+        "kind": "rating"
+      },
+      "value": 5,
+      "expect": null
+    },
+    {
+      "name": "a rating of six stars of five",
+      "field": {
+        "id": "r",
+        "kind": "rating"
+      },
+      "value": 6,
+      "expect": "rating"
+    },
+    {
+      "name": "a rating of no stars",
+      "field": {
+        "id": "r",
+        "kind": "rating"
+      },
+      "value": 0,
+      "expect": "rating"
+    },
+    {
+      "name": "a rating as text",
+      "field": {
+        "id": "r",
+        "kind": "rating"
+      },
+      "value": "4",
+      "expect": null
+    },
+    {
+      "name": "a rating of half a star",
+      "field": {
+        "id": "r",
+        "kind": "rating"
+      },
+      "value": 3.5,
+      "expect": "rating"
+    },
+    {
+      "name": "a rating of ten stars of ten",
+      "field": {
+        "id": "r",
+        "kind": "rating",
+        "most": 10
+      },
+      "value": 10,
+      "expect": null
+    },
+    {
+      "name": "a scale at 0",
+      "field": {
+        "id": "s",
+        "kind": "scale"
+      },
+      "value": 0,
+      "expect": null
+    },
+    {
+      "name": "a scale over 10",
+      "field": {
+        "id": "s",
+        "kind": "scale"
+      },
+      "value": 11,
+      "expect": "scale"
+    },
+    {
+      "name": "a scale of 1 to 5 at 0",
+      "field": {
+        "id": "s",
+        "kind": "scale",
+        "from": 1,
+        "to": 5
+      },
+      "value": 0,
+      "expect": "scale"
+    },
+    {
+      "name": "files by their ids",
+      "field": {
+        "id": "f",
+        "kind": "files"
+      },
+      "value": [
+        12,
+        13
+      ],
+      "expect": null
+    },
+    {
+      "name": "more files than the most",
+      "field": {
+        "id": "f",
+        "kind": "files",
+        "checks": {
+          "most": 1
+        }
+      },
+      "value": [
+        12,
+        13
+      ],
+      "expect": "files_most"
+    },
+    {
+      "name": "six files, five at most by default",
+      "field": {
+        "id": "f",
+        "kind": "files"
+      },
+      "value": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "expect": "files_most"
+    },
+    {
+      "name": "a file id that is a path",
+      "field": {
+        "id": "f",
+        "kind": "files"
+      },
+      "value": [
+        "../x"
+      ],
+      "expect": "files"
+    },
+    {
+      "name": "a file id of 0",
+      "field": {
+        "id": "f",
+        "kind": "files"
+      },
+      "value": [
+        0
+      ],
+      "expect": "files"
+    },
+    {
+      "name": "a consent agreed",
+      "field": {
+        "id": "c",
+        "kind": "consent",
+        "required": true
+      },
+      "value": {
+        "agreed": true,
+        "words": "I agree",
+        "at": 1763500000
+      },
+      "expect": null
+    },
+    {
+      "name": "a consent required, not agreed",
+      "field": {
+        "id": "c",
+        "kind": "consent",
+        "required": true
+      },
+      "value": {
+        "agreed": false,
+        "words": "I agree",
+        "at": 1763500000
+      },
+      "expect": "required"
+    },
+    {
+      "name": "a consent ticked",
+      "field": {
+        "id": "c",
+        "kind": "consent",
+        "required": true
+      },
+      "value": true,
+      "expect": null
+    },
+    {
+      "name": "a consent required, not ticked",
+      "field": {
+        "id": "c",
+        "kind": "consent",
+        "required": true
+      },
+      "value": false,
+      "expect": "required"
+    },
+    {
+      "name": "a consent not required, not ticked",
+      "field": {
+        "id": "c",
+        "kind": "consent"
+      },
+      "value": false,
+      "expect": null
+    },
+    {
+      "name": "a hidden value is never wrong",
+      "field": {
+        "id": "h",
+        "kind": "hidden",
+        "required": true
+      },
+      "value": null,
+      "expect": null
+    },
+    {
+      "name": "a heading is never wrong",
+      "field": {
+        "id": "h",
+        "kind": "heading",
+        "required": true
+      },
+      "value": null,
+      "expect": null
+    },
+    {
+      "name": "an owner's kind required, not given",
+      "field": {
+        "id": "o",
+        "kind": "order",
+        "required": true
+      },
+      "value": {},
+      "expect": "required"
+    },
+    {
+      "name": "an owner's kind given",
+      "field": {
+        "id": "o",
+        "kind": "order",
+        "required": true
+      },
+      "value": {
+        "id": 1094
+      },
+      "expect": null
+    }
+  ],
+  "checkAnswers": [
+    {
+      "name": "the required fields that show",
+      "form": "order",
+      "answers": {},
+      "expect": {
+        "email": "required",
+        "agree": "required"
+      }
+    },
+    {
+      "name": "one page alone",
+      "form": "order",
+      "answers": {},
+      "page": "p1",
+      "expect": {}
+    },
+    {
+      "name": "the last page alone",
+      "form": "order",
+      "answers": {},
+      "page": "p3",
+      "expect": {
+        "email": "required",
+        "agree": "required"
+      }
+    },
+    {
+      "name": "a field required once it shows",
+      "form": "order",
+      "answers": {
+        "call": [
+          "yes"
+        ]
+      },
+      "expect": {
+        "email": "required",
+        "day": "required",
+        "agree": "required"
+      }
+    },
+    {
+      "name": "nothing wrong",
+      "form": "order",
+      "answers": {
+        "email": "lea@example.com",
+        "agree": {
+          "agreed": true,
+          "words": "I agree",
+          "at": 1763500000
+        },
+        "total": "12"
+      },
+      "expect": {}
+    },
+    {
+      "name": "a field of a hidden page is not checked",
+      "form": "order",
+      "answers": {
+        "what": "late",
+        "details": [
+          "not text"
+        ],
+        "email": "lea@example.com",
+        "agree": true
+      },
+      "expect": {}
+    }
+  ],
+  "sentAnswers": [
+    {
+      "name": "only what shows",
+      "form": "order",
+      "answers": {
+        "what": "late",
+        "details": "x",
+        "total": "10",
+        "email": "lea@example.com",
+        "call": [],
+        "day": "2026-11-18"
+      },
+      "expect": {
+        "what": "late",
+        "total": "10",
+        "email": "lea@example.com",
+        "call": []
+      }
+    },
+    {
+      "name": "a section hidden by its heading",
+      "form": "sections",
+      "answers": {
+        "type": "personal",
+        "company": "Acme",
+        "note": "Hi"
+      },
+      "expect": {
+        "type": "personal",
+        "note": "Hi"
+      }
+    },
+    {
+      "name": "a hidden field is not sent, an owner's kind is",
+      "form": "owner",
+      "answers": {
+        "qty": "3",
+        "note": "",
+        "secret": "5",
+        "order": {
+          "id": 1094
+        }
+      },
+      "expect": {
+        "qty": "3",
+        "note": "",
+        "order": {
+          "id": 1094
+        }
+      }
+    }
+  ],
+  "checkDefinition": [
+    {
+      "name": "a whole form",
+      "form": "order",
+      "expect": {
+        "errors": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "a form with a jump back and a jump to a page that is not there",
+      "form": "jumps",
+      "expect": {
+        "errors": [
+          {
+            "code": "jump_missing",
+            "field": "p3",
+            "reads": "missing"
+          }
+        ],
+        "warnings": [
+          {
+            "code": "jump_back",
+            "field": "p1",
+            "reads": "p1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a field shown when itself is filled",
+      "form": "sections",
+      "expect": {
+        "errors": [
+          {
+            "code": "condition_loop",
+            "field": "self",
+            "reads": "self"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "fields before the first page field",
+      "form": "opening",
+      "expect": {
+        "errors": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "a field of its id and kind alone, opening a ticket",
+      "form": {
+        "fields": [
+          {
+            "id": "a",
+            "kind": "text"
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "no_email"
+          }
+        ],
+        "warnings": [
+          {
+            "code": "no_label",
+            "field": "a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a condition on a deleted field",
+      "form": {
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          },
+          {
+            "id": "photos",
+            "kind": "files",
+            "label": "Photos",
+            "show": {
+              "all": [
+                {
+                  "field": "damage",
+                  "test": "is",
+                  "value": "cracked"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "condition_field",
+            "field": "photos",
+            "reads": "damage"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "a condition on a part of a deleted field, in a group",
+      "form": {
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          },
+          {
+            "id": "note",
+            "kind": "text",
+            "label": "Note",
+            "show": {
+              "all": [
+                {
+                  "any": [
+                    {
+                      "field": "email",
+                      "test": "filled"
+                    },
+                    {
+                      "field": "addr.country",
+                      "test": "is",
+                      "value": "PT"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "condition_field",
+            "field": "note",
+            "reads": "addr.country"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "a test the part does not know",
+      "form": {
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          },
+          {
+            "id": "note",
+            "kind": "text",
+            "label": "Note",
+            "show": {
+              "all": [
+                {
+                  "field": "email",
+                  "test": "between",
+                  "value": "a"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expect": {
+        "errors": [],
+        "warnings": [
+          {
+            "code": "condition_test",
+            "field": "note",
+            "reads": "email"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a ticket with no email field",
+      "form": {
+        "becomes": {
+          "as": "ticket"
+        },
+        "fields": [
+          {
+            "id": "msg",
+            "kind": "paragraph",
+            "label": "Message"
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "no_email"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "a chat needs no email field",
+      "form": {
+        "becomes": {
+          "as": "chat"
+        },
+        "fields": [
+          {
+            "id": "msg",
+            "kind": "paragraph",
+            "label": "Message"
+          }
+        ]
+      },
+      "expect": {
+        "errors": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "two fields with one id",
+      "form": {
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          },
+          {
+            "id": "email",
+            "kind": "text",
+            "label": "Again"
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "field_twice",
+            "field": "email",
+            "reads": "email"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "an id that is not one",
+      "form": {
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          },
+          {
+            "id": "Your Name",
+            "kind": "text",
+            "label": "Name"
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "field_id",
+            "field": "Your Name"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "a key that is not one",
+      "form": {
+        "key": "Order Problem",
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "form_key"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "an empty page",
+      "form": {
+        "fields": [
+          {
+            "id": "p1",
+            "kind": "page",
+            "name": "One"
+          },
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          },
+          {
+            "id": "p2",
+            "kind": "page",
+            "name": "Two"
+          },
+          {
+            "id": "h",
+            "kind": "heading",
+            "text": "Nothing here"
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "page_empty",
+            "field": "p2"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "an opening page of a heading alone",
+      "form": {
+        "fields": [
+          {
+            "id": "h",
+            "kind": "heading",
+            "text": "Hello"
+          },
+          {
+            "id": "p1",
+            "kind": "page",
+            "name": "One"
+          },
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "page_empty",
+            "field": ""
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "a page at the very end",
+      "form": {
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          },
+          {
+            "id": "p2",
+            "kind": "page",
+            "name": "Two"
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "page_empty",
+            "field": "p2"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "a choice with no options",
+      "form": {
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          },
+          {
+            "id": "o",
+            "kind": "one",
+            "label": "Pick"
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "options_none",
+            "field": "o"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "two options with one value",
+      "form": {
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          },
+          {
+            "id": "o",
+            "kind": "many",
+            "label": "Pick",
+            "options": [
+              {
+                "value": "a",
+                "label": "A"
+              },
+              {
+                "value": "a",
+                "label": "Another A"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "option_twice",
+            "field": "o",
+            "reads": "a"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "fifty one options",
+      "form": {
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          },
+          {
+            "id": "o",
+            "kind": "dropdown",
+            "label": "Pick",
+            "options": [
+              {
+                "value": "1",
+                "label": "1"
+              },
+              {
+                "value": "2",
+                "label": "2"
+              },
+              {
+                "value": "3",
+                "label": "3"
+              },
+              {
+                "value": "4",
+                "label": "4"
+              },
+              {
+                "value": "5",
+                "label": "5"
+              },
+              {
+                "value": "6",
+                "label": "6"
+              },
+              {
+                "value": "7",
+                "label": "7"
+              },
+              {
+                "value": "8",
+                "label": "8"
+              },
+              {
+                "value": "9",
+                "label": "9"
+              },
+              {
+                "value": "10",
+                "label": "10"
+              },
+              {
+                "value": "11",
+                "label": "11"
+              },
+              {
+                "value": "12",
+                "label": "12"
+              },
+              {
+                "value": "13",
+                "label": "13"
+              },
+              {
+                "value": "14",
+                "label": "14"
+              },
+              {
+                "value": "15",
+                "label": "15"
+              },
+              {
+                "value": "16",
+                "label": "16"
+              },
+              {
+                "value": "17",
+                "label": "17"
+              },
+              {
+                "value": "18",
+                "label": "18"
+              },
+              {
+                "value": "19",
+                "label": "19"
+              },
+              {
+                "value": "20",
+                "label": "20"
+              },
+              {
+                "value": "21",
+                "label": "21"
+              },
+              {
+                "value": "22",
+                "label": "22"
+              },
+              {
+                "value": "23",
+                "label": "23"
+              },
+              {
+                "value": "24",
+                "label": "24"
+              },
+              {
+                "value": "25",
+                "label": "25"
+              },
+              {
+                "value": "26",
+                "label": "26"
+              },
+              {
+                "value": "27",
+                "label": "27"
+              },
+              {
+                "value": "28",
+                "label": "28"
+              },
+              {
+                "value": "29",
+                "label": "29"
+              },
+              {
+                "value": "30",
+                "label": "30"
+              },
+              {
+                "value": "31",
+                "label": "31"
+              },
+              {
+                "value": "32",
+                "label": "32"
+              },
+              {
+                "value": "33",
+                "label": "33"
+              },
+              {
+                "value": "34",
+                "label": "34"
+              },
+              {
+                "value": "35",
+                "label": "35"
+              },
+              {
+                "value": "36",
+                "label": "36"
+              },
+              {
+                "value": "37",
+                "label": "37"
+              },
+              {
+                "value": "38",
+                "label": "38"
+              },
+              {
+                "value": "39",
+                "label": "39"
+              },
+              {
+                "value": "40",
+                "label": "40"
+              },
+              {
+                "value": "41",
+                "label": "41"
+              },
+              {
+                "value": "42",
+                "label": "42"
+              },
+              {
+                "value": "43",
+                "label": "43"
+              },
+              {
+                "value": "44",
+                "label": "44"
+              },
+              {
+                "value": "45",
+                "label": "45"
+              },
+              {
+                "value": "46",
+                "label": "46"
+              },
+              {
+                "value": "47",
+                "label": "47"
+              },
+              {
+                "value": "48",
+                "label": "48"
+              },
+              {
+                "value": "49",
+                "label": "49"
+              },
+              {
+                "value": "50",
+                "label": "50"
+              },
+              {
+                "value": "51",
+                "label": "51"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "options_most",
+            "field": "o"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "a slow pattern",
+      "form": {
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          },
+          {
+            "id": "t",
+            "kind": "text",
+            "label": "Code",
+            "checks": {
+              "shape": "custom",
+              "pattern": "(a+)+"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "pattern",
+            "field": "t"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "a pattern of one's own with no pattern",
+      "form": {
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          },
+          {
+            "id": "t",
+            "kind": "text",
+            "label": "Code",
+            "checks": {
+              "shape": "custom"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "pattern",
+            "field": "t"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "a lowest over the highest",
+      "form": {
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          },
+          {
+            "id": "n",
+            "kind": "number",
+            "label": "How many",
+            "checks": {
+              "min": 5,
+              "max": 2
+            }
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "range",
+            "field": "n"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "a scale that goes down",
+      "form": {
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          },
+          {
+            "id": "s",
+            "kind": "scale",
+            "label": "How likely",
+            "from": 10,
+            "to": 0
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "range",
+            "field": "s"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "a rule and an email of the team reading a field not there",
+      "form": {
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email",
+            "label": "Email"
+          }
+        ],
+        "rules": [
+          {
+            "id": "r1",
+            "when": {
+              "all": [
+                {
+                  "field": "what",
+                  "test": "is",
+                  "value": "damaged"
+                }
+              ]
+            },
+            "set": {
+              "priority": "high"
+            }
+          }
+        ],
+        "emails": {
+          "team": [
+            {
+              "to": "team@example.com",
+              "when": {
+                "any": [
+                  {
+                    "field": "where",
+                    "test": "filled"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "condition_field",
+            "rule": "r1",
+            "reads": "what"
+          },
+          {
+            "code": "condition_field",
+            "rule": "email-0",
+            "reads": "where"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "a field with no label",
+      "form": {
+        "fields": [
+          {
+            "id": "email",
+            "kind": "email"
+          },
+          {
+            "id": "h",
+            "kind": "hidden"
+          },
+          {
+            "id": "c",
+            "kind": "consent",
+            "text": "I agree"
+          },
+          {
+            "id": "d",
+            "kind": "divider"
+          }
+        ]
+      },
+      "expect": {
+        "errors": [],
+        "warnings": [
+          {
+            "code": "no_label",
+            "field": "email"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a hundred and one fields",
+      "form": {
+        "becomes": {
+          "as": "chat"
+        },
+        "fields": [
+          {
+            "id": "f1",
+            "kind": "divider"
+          },
+          {
+            "id": "f2",
+            "kind": "divider"
+          },
+          {
+            "id": "f3",
+            "kind": "divider"
+          },
+          {
+            "id": "f4",
+            "kind": "divider"
+          },
+          {
+            "id": "f5",
+            "kind": "divider"
+          },
+          {
+            "id": "f6",
+            "kind": "divider"
+          },
+          {
+            "id": "f7",
+            "kind": "divider"
+          },
+          {
+            "id": "f8",
+            "kind": "divider"
+          },
+          {
+            "id": "f9",
+            "kind": "divider"
+          },
+          {
+            "id": "f10",
+            "kind": "divider"
+          },
+          {
+            "id": "f11",
+            "kind": "divider"
+          },
+          {
+            "id": "f12",
+            "kind": "divider"
+          },
+          {
+            "id": "f13",
+            "kind": "divider"
+          },
+          {
+            "id": "f14",
+            "kind": "divider"
+          },
+          {
+            "id": "f15",
+            "kind": "divider"
+          },
+          {
+            "id": "f16",
+            "kind": "divider"
+          },
+          {
+            "id": "f17",
+            "kind": "divider"
+          },
+          {
+            "id": "f18",
+            "kind": "divider"
+          },
+          {
+            "id": "f19",
+            "kind": "divider"
+          },
+          {
+            "id": "f20",
+            "kind": "divider"
+          },
+          {
+            "id": "f21",
+            "kind": "divider"
+          },
+          {
+            "id": "f22",
+            "kind": "divider"
+          },
+          {
+            "id": "f23",
+            "kind": "divider"
+          },
+          {
+            "id": "f24",
+            "kind": "divider"
+          },
+          {
+            "id": "f25",
+            "kind": "divider"
+          },
+          {
+            "id": "f26",
+            "kind": "divider"
+          },
+          {
+            "id": "f27",
+            "kind": "divider"
+          },
+          {
+            "id": "f28",
+            "kind": "divider"
+          },
+          {
+            "id": "f29",
+            "kind": "divider"
+          },
+          {
+            "id": "f30",
+            "kind": "divider"
+          },
+          {
+            "id": "f31",
+            "kind": "divider"
+          },
+          {
+            "id": "f32",
+            "kind": "divider"
+          },
+          {
+            "id": "f33",
+            "kind": "divider"
+          },
+          {
+            "id": "f34",
+            "kind": "divider"
+          },
+          {
+            "id": "f35",
+            "kind": "divider"
+          },
+          {
+            "id": "f36",
+            "kind": "divider"
+          },
+          {
+            "id": "f37",
+            "kind": "divider"
+          },
+          {
+            "id": "f38",
+            "kind": "divider"
+          },
+          {
+            "id": "f39",
+            "kind": "divider"
+          },
+          {
+            "id": "f40",
+            "kind": "divider"
+          },
+          {
+            "id": "f41",
+            "kind": "divider"
+          },
+          {
+            "id": "f42",
+            "kind": "divider"
+          },
+          {
+            "id": "f43",
+            "kind": "divider"
+          },
+          {
+            "id": "f44",
+            "kind": "divider"
+          },
+          {
+            "id": "f45",
+            "kind": "divider"
+          },
+          {
+            "id": "f46",
+            "kind": "divider"
+          },
+          {
+            "id": "f47",
+            "kind": "divider"
+          },
+          {
+            "id": "f48",
+            "kind": "divider"
+          },
+          {
+            "id": "f49",
+            "kind": "divider"
+          },
+          {
+            "id": "f50",
+            "kind": "divider"
+          },
+          {
+            "id": "f51",
+            "kind": "divider"
+          },
+          {
+            "id": "f52",
+            "kind": "divider"
+          },
+          {
+            "id": "f53",
+            "kind": "divider"
+          },
+          {
+            "id": "f54",
+            "kind": "divider"
+          },
+          {
+            "id": "f55",
+            "kind": "divider"
+          },
+          {
+            "id": "f56",
+            "kind": "divider"
+          },
+          {
+            "id": "f57",
+            "kind": "divider"
+          },
+          {
+            "id": "f58",
+            "kind": "divider"
+          },
+          {
+            "id": "f59",
+            "kind": "divider"
+          },
+          {
+            "id": "f60",
+            "kind": "divider"
+          },
+          {
+            "id": "f61",
+            "kind": "divider"
+          },
+          {
+            "id": "f62",
+            "kind": "divider"
+          },
+          {
+            "id": "f63",
+            "kind": "divider"
+          },
+          {
+            "id": "f64",
+            "kind": "divider"
+          },
+          {
+            "id": "f65",
+            "kind": "divider"
+          },
+          {
+            "id": "f66",
+            "kind": "divider"
+          },
+          {
+            "id": "f67",
+            "kind": "divider"
+          },
+          {
+            "id": "f68",
+            "kind": "divider"
+          },
+          {
+            "id": "f69",
+            "kind": "divider"
+          },
+          {
+            "id": "f70",
+            "kind": "divider"
+          },
+          {
+            "id": "f71",
+            "kind": "divider"
+          },
+          {
+            "id": "f72",
+            "kind": "divider"
+          },
+          {
+            "id": "f73",
+            "kind": "divider"
+          },
+          {
+            "id": "f74",
+            "kind": "divider"
+          },
+          {
+            "id": "f75",
+            "kind": "divider"
+          },
+          {
+            "id": "f76",
+            "kind": "divider"
+          },
+          {
+            "id": "f77",
+            "kind": "divider"
+          },
+          {
+            "id": "f78",
+            "kind": "divider"
+          },
+          {
+            "id": "f79",
+            "kind": "divider"
+          },
+          {
+            "id": "f80",
+            "kind": "divider"
+          },
+          {
+            "id": "f81",
+            "kind": "divider"
+          },
+          {
+            "id": "f82",
+            "kind": "divider"
+          },
+          {
+            "id": "f83",
+            "kind": "divider"
+          },
+          {
+            "id": "f84",
+            "kind": "divider"
+          },
+          {
+            "id": "f85",
+            "kind": "divider"
+          },
+          {
+            "id": "f86",
+            "kind": "divider"
+          },
+          {
+            "id": "f87",
+            "kind": "divider"
+          },
+          {
+            "id": "f88",
+            "kind": "divider"
+          },
+          {
+            "id": "f89",
+            "kind": "divider"
+          },
+          {
+            "id": "f90",
+            "kind": "divider"
+          },
+          {
+            "id": "f91",
+            "kind": "divider"
+          },
+          {
+            "id": "f92",
+            "kind": "divider"
+          },
+          {
+            "id": "f93",
+            "kind": "divider"
+          },
+          {
+            "id": "f94",
+            "kind": "divider"
+          },
+          {
+            "id": "f95",
+            "kind": "divider"
+          },
+          {
+            "id": "f96",
+            "kind": "divider"
+          },
+          {
+            "id": "f97",
+            "kind": "divider"
+          },
+          {
+            "id": "f98",
+            "kind": "divider"
+          },
+          {
+            "id": "f99",
+            "kind": "divider"
+          },
+          {
+            "id": "f100",
+            "kind": "divider"
+          },
+          {
+            "id": "msg",
+            "kind": "paragraph",
+            "label": "Message"
+          }
+        ]
+      },
+      "expect": {
+        "errors": [
+          {
+            "code": "fields_most"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "an owner's kind not known",
+      "form": "owner",
+      "expect": {
+        "errors": [],
+        "warnings": [
+          {
+            "code": "kind",
+            "field": "order"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an owner's kind given",
+      "form": "owner",
+      "kinds": [
+        "order",
+        "product"
+      ],
+      "expect": {
+        "errors": [],
+        "warnings": []
+      }
+    }
+  ]
+}

@@ -22,7 +22,11 @@
  *   that hides takes its namespaces off (`suspend`).
  * - A namespace's farewell (`farewell`) stays in the worker with
  *   its link, so it is sent on a shared socket however the client leaves it.
+ * - A page says when it was last used (`activity`), and the worker's clock
+ *   tells the server once no page on the shared socket is (activity.ts). A
+ *   worker from before it ignores the op, and the user is never Away by it.
  */
+import type { ActivityMark } from './activity.js';
 import { type Link, type Listener, Listeners, type MemberSpec, type PendingSocket, type Sink, type TimedEmitter, timedReply } from './channel.js';
 import { type ConnectorApi, type Target, VERSION } from './connector.js';
 
@@ -179,6 +183,11 @@ export function serve(port: PortLike, connector: ConnectorApi, locks: LocksLike 
                 entry?.link.farewell?.(typeof m.event === 'string' && m.event ? m.event : null, Array.isArray(m.args) ? m.args : []);
                 break;
 
+            // When the client's page was last used (Channel.activity), for the clock beside the shared socket.
+            case 'activity':
+                if (m.mark && typeof m.mark === 'object') entry?.link.activity?.(m.mark);
+                break;
+
             case 'connect':
             case 'update':
                 if (!entry) break;
@@ -333,6 +342,7 @@ export class RemoteConnector implements ConnectorApi {
             link.sink.dropped('transport close');
             link.inner = this.failed.link(link.target, link.spec, link.sink);
             if (link.parting) link.inner.farewell?.(link.parting.event, link.parting.args);
+            if (link.mark) link.inner.activity?.(link.mark);
         }
         this.links.clear();
         this.port.onmessage = null;
@@ -475,6 +485,8 @@ class RemoteLink implements Link {
     private closed = false;
     /** The product's farewell, which every attach takes with it. */
     parting: { event: string, args: unknown[] } | null = null;
+    /** What the page last said of its use, which every attach takes with it too. */
+    mark: ActivityMark | null = null;
 
     constructor(private readonly conn: RemoteConnector, readonly num: number, readonly target: Target, readonly spec: MemberSpec, readonly sink: Sink) {}
 
@@ -489,6 +501,14 @@ class RemoteLink implements Link {
             ...(this.spec.share ? { share: this.spec.share } : {}),
         });
         if (this.parting) this.conn.post({ op: 'farewell', id: this.num, event: this.parting.event, args: this.parting.args });
+        if (this.mark) this.conn.post({ op: 'activity', id: this.num, mark: this.mark });
+    }
+
+    activity(mark: ActivityMark): void {
+        this.mark = mark;
+        if (this.inner) return this.inner.activity?.(mark);
+        if (this.closed) return;
+        this.conn.post({ op: 'activity', id: this.num, mark });
     }
 
     farewell(event: string | null, args: unknown[]): void {

@@ -7,7 +7,7 @@ import type {SealedSignal, SignalBody} from "./types.js";
 
 const LABEL = 'better-messages-p2p-signal\0';
 
-function toBase64( bytes: Uint8Array ): string {
+export function toBase64( bytes: Uint8Array ): string {
     let binary = '';
 
     for( let i = 0; i < bytes.length; i++ ){
@@ -17,7 +17,7 @@ function toBase64( bytes: Uint8Array ): string {
     return btoa( binary );
 }
 
-function fromBase64( value: string ): Uint8Array<ArrayBuffer> {
+export function fromBase64( value: string ): Uint8Array<ArrayBuffer> {
     const binary = atob( value );
     const bytes = new Uint8Array( binary.length );
 

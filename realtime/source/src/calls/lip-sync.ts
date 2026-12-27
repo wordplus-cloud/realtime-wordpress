@@ -26,6 +26,7 @@
  * does it there: +3 ms held). A browser that gives no reading (Firefox, or tracks of two streams) leaves the pair to
  * the caller's own rule (syncPair answers null).
  */
+import {settingNumber, type CallSettings} from "./room-publish.js";
 
 /** A receiver as a look needs it: its hold, which a browser without the setting lacks, and its stats. */
 export interface SyncReceiver {
@@ -52,25 +53,53 @@ export const LIP_SYNC = {
     max: 4000,
 };
 
+/**
+ * 1.0.53: LIP_SYNC as the node's settings give it (lipsync.toleranceMs, lipsync.samples, lipsync.gain,
+ * lipsync.maxStepMs, playout.maxHoldMs): live, read at every look.
+ */
+export function lipSyncNumbers( settings?: CallSettings | null ): typeof LIP_SYNC {
+    return {
+        tolerance: settingNumber( settings, 'lipsync.toleranceMs', LIP_SYNC.tolerance ),
+        samples: settingNumber( settings, 'lipsync.samples', LIP_SYNC.samples ),
+        gain: settingNumber( settings, 'lipsync.gain', LIP_SYNC.gain ),
+        maxStep: settingNumber( settings, 'lipsync.maxStepMs', LIP_SYNC.maxStep ),
+        max: settingNumber( settings, 'playout.maxHoldMs', LIP_SYNC.max )
+    };
+}
+
+interface PictureProgress {
+    frames?: number;
+    ssrc?: number;
+}
+
 /** Each pair's readings since its holds last moved, by its picture's receiver. */
-export type LipSyncState = WeakMap<SyncReceiver, { lags: number[] }>;
+export type LipSyncState = WeakMap<SyncReceiver, PictureProgress & { lags: number[] }>;
 
 /**
  * The sender's time of what a receiver plays now, less now, in ms (estimatedPlayoutTimestamp, at its stats' instant);
  * null when the browser doesn't say.
  */
-async function playingBehind( receiver: SyncReceiver ): Promise<number | null> {
-    let behind: number | null = null;
+async function playingBehind( receiver: SyncReceiver ): Promise<(PictureProgress & { behind: number }) | null> {
+    let reading: (PictureProgress & { behind: number }) | null = null;
     try {
-        ( await receiver.getStats() ).forEach( ( stat: { type?: string, estimatedPlayoutTimestamp?: number, timestamp?: number } ) => {
+        ( await receiver.getStats() ).forEach( ( stat: { type?: string, estimatedPlayoutTimestamp?: number, timestamp?: number, framesDecoded?: number, ssrc?: number } ) => {
             if( stat.type === 'inbound-rtp' && stat.estimatedPlayoutTimestamp && stat.timestamp ){
-                behind = stat.estimatedPlayoutTimestamp - stat.timestamp;
+                reading = {
+                    behind: stat.estimatedPlayoutTimestamp - stat.timestamp,
+                    frames: Number.isFinite( stat.framesDecoded ) ? stat.framesDecoded : undefined,
+                    ssrc: stat.ssrc
+                };
             }
         } );
     } catch (e) {
         return null;
     }
-    return behind;
+    return reading;
+}
+
+async function readLag( picture: SyncReceiver, sound: SyncReceiver ) {
+    const [ p, s ] = await Promise.all( [ playingBehind( picture ), playingBehind( sound ) ] );
+    return p === null || s === null ? null : { lag: Math.round( s.behind - p.behind ), frames: p.frames, ssrc: p.ssrc };
 }
 
 /**
@@ -78,8 +107,7 @@ async function playingBehind( receiver: SyncReceiver ): Promise<number | null> {
  * it; null when they don't.
  */
 export async function playoutLag( picture: SyncReceiver, sound: SyncReceiver ): Promise<number | null> {
-    const [ p, s ] = await Promise.all( [ playingBehind( picture ), playingBehind( sound ) ] );
-    return p === null || s === null ? null : Math.round( s - p );
+    return ( await readLag( picture, sound ) )?.lag ?? null;
 }
 
 // One context of the page's, kept while a call runs, to read the speaker's own delay by; closeAudioOutput lets it go.
@@ -131,42 +159,54 @@ function setHold( receiver: SyncReceiver, hold: number ): void {
  * meeting, neither under base (the call's own hold) nor over LIP_SYNC.max. The lag read, or null when the browser
  * can't tell or can't hold: the caller's own rule then holds the pair.
  */
-export async function syncPair( pair: SyncPair, state: LipSyncState, base: number, soundDelay = 0 ): Promise<number | null> {
+export async function syncPair( pair: SyncPair, state: LipSyncState, base: number, soundDelay = 0, n: typeof LIP_SYNC = LIP_SYNC ): Promise<number | null> {
     const sounds = pair.sounds.filter( ( sound ) => 'jitterBufferTarget' in sound );
     if( ! ( 'jitterBufferTarget' in pair.picture ) || sounds.length === 0 ) return null;
-    const read = await playoutLag( pair.picture, sounds[ 0 ] );
-    if( read === null ) return null;
-    const lag = read - Math.round( soundDelay );
+    const read = await readLag( pair.picture, sounds[ 0 ] );
+    if( read === null ){
+        state.delete( pair.picture );
+        return null;
+    }
+    const lag = read.lag - Math.round( soundDelay );
 
-    const seen = state.get( pair.picture ) ?? { lags: [] };
+    const previous = state.get( pair.picture );
+    const seen = { lags: previous?.lags ?? [], frames: read.frames, ssrc: read.ssrc };
     state.set( pair.picture, seen );
-    if( Math.abs( lag ) <= LIP_SYNC.tolerance ){
+    // A frozen picture's timestamp can drift behind live speech indefinitely. Wait for fresh pictures
+    // on the same stream. A measured lag keeps the caller from falling back to its own hold adjustment.
+    if( read.frames === 0 ||
+        ( read.frames !== undefined && previous?.frames !== undefined && read.frames <= previous.frames ) ||
+        ( read.ssrc !== undefined && previous?.ssrc !== undefined && read.ssrc !== previous.ssrc ) ){
+        seen.lags = [];
+        return lag;
+    }
+    if( Math.abs( lag ) <= n.tolerance ){
         seen.lags = [];
         return lag;
     }
     // a reading the other way starts the count again
     if( seen.lags.length > 0 && Math.sign( seen.lags[ 0 ] ) !== Math.sign( lag ) ) seen.lags = [];
     seen.lags.push( lag );
-    if( seen.lags.length < LIP_SYNC.samples ) return lag;
+    if( seen.lags.length < n.samples ) return lag;
 
     const sorted = [ ...seen.lags ].sort( ( a, b ) => a - b );
     const gap = sorted[ sorted.length >> 1 ];
     seen.lags = [];
-    let move = Math.sign( gap ) * Math.min( LIP_SYNC.maxStep, Math.round( Math.abs( gap ) * LIP_SYNC.gain ) );
+    let move = Math.sign( gap ) * Math.min( n.maxStep, Math.round( Math.abs( gap ) * n.gain ) );
     let picture = holdOf( pair.picture, base );
     let sound = Math.max( ...sounds.map( ( s ) => holdOf( s, base ) ) );
     if( move > 0 ){
         // the picture behind: played sooner while it was held longer than the call's own, then the sound held longer
         const sooner = Math.min( move, picture - base );
         picture -= sooner;
-        sound = Math.min( LIP_SYNC.max, sound + move - sooner );
+        sound = Math.min( n.max, sound + move - sooner );
     } else {
         move = -move;
         // the picture ahead: the sound played sooner while it was held longer than the call's own, then the picture
         // held longer
         const sooner = Math.min( move, sound - base );
         sound -= sooner;
-        picture = Math.min( LIP_SYNC.max, picture + move - sooner );
+        picture = Math.min( n.max, picture + move - sooner );
     }
     setHold( pair.picture, picture );
     for( const s of sounds ) setHold( s, sound );

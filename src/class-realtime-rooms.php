@@ -13,11 +13,11 @@ if ( ! class_exists( 'WordPlus_Realtime_Patterns' ) ) {
 
 		/** A room's, a call's or a group call's name: up to 200 of A-Z a-z 0-9 _ - = @ , . ; : */
 		public static function valid_name( $name ) {
-			return is_string( $name ) && 1 === preg_match( '/^[A-Za-z0-9_\-=@,.;:]{1,200}$/', $name );
+			return is_string( $name ) && 1 === preg_match( '/^[A-Za-z0-9_\-=@,.;:]{1,200}$/D', $name );
 		}
 
 		public static function valid_pattern( $pattern ) {
-			return is_string( $pattern ) && 1 === preg_match( '/^(?:[A-Za-z0-9_\-=@,.;:]|\{[A-Za-z_][A-Za-z0-9_]{0,31}\}){1,200}$/', $pattern );
+			return is_string( $pattern ) && 1 === preg_match( '/^(?:[A-Za-z0-9_\-=@,.;:]|\{[A-Za-z_][A-Za-z0-9_]{0,31}\}){1,200}$/D', $pattern );
 		}
 
 		/**
@@ -52,7 +52,7 @@ if ( ! class_exists( 'WordPlus_Realtime_Patterns' ) ) {
 
 			$compiled = array(
 				'pattern' => $pattern,
-				're'      => '/^' . $source . '$/',
+				're'      => '/^' . $source . '$/D',
 				'parts'   => $parts,
 				'literal' => strlen( (string) preg_replace( '/\{[^}]+\}/', '', $pattern ) ),
 				'order'   => null === $existing ? count( $this->list ) : $this->list[ $existing ]['order'],

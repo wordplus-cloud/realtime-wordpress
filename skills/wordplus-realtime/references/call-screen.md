@@ -1,6 +1,6 @@
 # The call screen
 
-The Better Messages call screens on any page, with no JavaScript to write: a call button, a group call button, the ring for incoming calls, and the call window with the usual controls. With them come the other ready-made parts of Better Messages: who is in a room ([presence](presence.md#ready-made)) and the chat ([events](events.md#ready-made-the-chat)).
+The Better Messages call screens on any page, with no JavaScript to write: a call button, a group call button, the ring for incoming calls, and the call window with the usual controls, in the corner of the page or in a place of its own in it. With them come the other ready-made parts of Better Messages: who is in a room ([presence](presence.md#ready-made)) and the chat, with its call in it ([events](events.md#ready-made-the-chat)). The live stream player and studio are ready-made too ([live streams](streams.md#drawn-ready)).
 
 Optional, as every ready-made part: [from your own code](#from-your-own-code) and [your own screen](#your-own-screen-for-the-calls-of-your-plugin) below place, answer and draw calls with no element.
 
@@ -24,6 +24,23 @@ Who may call whom is still for your plugin to decide, in its `calls()` and `grou
 
 ![Ben has pressed a video call button: his browser shows the call window calling Ann, over his own camera, and the browser of Ann rings, with buttons to answer and decline](https://docs.wordplus.cloud/img/apps/calls-ringing.webp)
 
+## The elements
+
+| Element | What it is |
+|---|---|
+| [`<call-button>`](#call-button) | a button that calls someone |
+| [`<room-button>`](#room-button) | a button that joins a group call |
+| [`<call-spot>`](#call-spot) | a place in the page for a call, in place of the window in the corner |
+| [`<call-screen>`](#call-screen) | where the call screen draws, with templates of your own |
+| [`<online-list>`](presence.md#ready-made) | who is in a presence room, with call buttons |
+| [`<online-count>`](presence.md#ready-made) | how many are in a room |
+| [`<typing-line>`](events.md#ready-made-the-chat) | who is typing in a room |
+| [`<chat-room>`](events.md#ready-made-the-chat) | a conversation on a room, and with `call`, its call in it ([its call](events.md#its-call)) |
+| [`<live-stream>`](streams.md#drawn-ready) | a live stream, or one of its parts |
+| [`<stream-studio>`](streams.md#drawn-ready) | the studio of a live stream, for its host |
+
+`call_screen()` or `ui()` loads all but the last two, which `stream_screen()` loads. An element on the page before its script loads draws once it has.
+
 ## Where to load it
 
 `call_screen()` enqueues the screen and everything it runs on (`realtime-ui.min.js` after the calls script), and returns `false` on a site without credentials. Call it while scripts are enqueued (`wp_enqueue_scripts`):
@@ -41,9 +58,11 @@ A button that places a call between two people.
 | Attribute | |
 |---|---|
 | `to` | the user id to call |
-| `call` | the call name, which your `calls()` rule owns |
+| `call` | the call name, which your `calls()` rule owns. `{pair}` is the page user and `to` in order, `{me}` the page user, `{id}` is `to` |
 | `type` | `video` (default) or `audio` |
 | `name`, `avatar` | how the window shows the person called |
+
+Its content is the text of the button. The button is the part `button`: `call-button::part(button) { … }`.
 
 ## `<room-button>`
 
@@ -55,13 +74,57 @@ A button that joins a group call.
 | `type` | `video` (default) or `audio` |
 | `title` | the window title |
 
+Its content is the text of the button, the part `button`.
+
+## `<call-spot>`
+
+A call shows in a window in the corner, over the page. A `<call-spot>` shows the calls it names in the page itself, where you put it:
+
+```html
+<call-spot call="support:{a}:{b}" style="height: 480px">
+	<img src="https://example.com/agent.jpg" alt="Your support agent">
+</call-spot>
+```
+
+| Attribute | |
+|---|---|
+| `call` | the calls it shows: the name of a call (`support:34:42`), a pattern as your rules write them (`support:{a}:{b}`), or a group call (`staff:daily`). Without it, every call. Where two spots on a page take the same call, the one that names it most closely wins: its name, then a pattern, then every call |
+
+- **It moves, and goes on:** a call shows in the spot as it starts, or as the spot comes onto the page, and goes back to the window in the corner when the spot leaves the page, going on throughout.
+- **Another page of the site** loads anew, and that ends the call: keep the spot on the page the call happens on.
+- **Its size** is the one your page gives it, 360px high when you give none, and the call fills it.
+- **What is inside** shows while no call is there. With nothing inside, the spot takes no place until a call comes.
+- **`data-call`** holds the name of the call while one is in it, for your CSS: `call-spot[data-call] { … }`.
+- **The ring** still shows in the corner, on any page.
+
+A chat shows its own call too, beside its messages: [its call](events.md#its-call).
+
+## `<call-screen>`
+
+The call screen draws by itself, in an element of its own at the end of the page. Write `<call-screen>` on the page, in a template or in `wp_footer`, to give it templates of your own:
+
+```html
+<call-screen>
+	<template slot="ring-card">
+		<div class="ring"><b data-field="name"></b> is calling
+			<button data-action="answer">Pick up</button> <button data-action="reject">Not now</button></div>
+	</template>
+	<template slot="control" data-control="raise" data-label="Raise hand" data-icon="raisehand"></template>
+</call-screen>
+```
+
+- **Templates:** `ring-card`, `call-status`, and `control`, a button of yours in the call controls. When it is pressed, the page hears `realtime-control`, with `detail.control` its name.
+- **Parts:** `ring-card`, `call-window`, `call-status`, `video-tile`, `self-view`, `call-controls`, `grid-tile`: `call-screen::part(call-window) { … }`.
+- **More** on templates and parts, element by element: [customizing the screens](https://docs.wordplus.cloud/apps/customizing/#on-any-page-the-elements).
+
 ## The ring and the call window
 
 - **The ring:** when the page user is called, the Better Messages ring says who calls, with Accept and Decline, and a ring tone plays (where the browser allows sound before a click). It goes as soon as the call stops ringing anywhere: answered or declined on another tab or device, called off, or unanswered. A ring into a group call says who is adding the user.
 - **The call window:** the picture and sound of the other side, the camera of the page, the status, a timer, and mute, camera, screen share and hang up. A group call grid with the speakers marked. A lock says when its media is encrypted end to end.
 - **Add person,** once a call is up, when your plugin lists people the user may add (below). The window goes on as the group call the call became.
+- **A host** of a group call, whom its rule answers `admin: true`, gets Mute Microphone, Stop Camera and Microphone, Allow Camera and Microphone, Spotlight for Everyone and Remove from Call on the tile of each of the others ([the host](group-calls.md#the-host)).
 
-It opens the camera and the microphone when the call starts, and stops them when it ends, so the camera light goes off with the call.
+A call between two people opens the microphone as it starts, and the camera on a video call. A group call starts with both off, and a notice over the controls offers to turn them on. A call that became a group call goes on with both as they were. They stop when the call ends, so the camera light goes off with the call.
 
 ![Ann has answered: each browser shows the other person camera, their own in a corner, and the call controls. The cameras are illustrations](https://docs.wordplus.cloud/img/apps/calls-connected.webp)
 
@@ -106,7 +169,10 @@ The elements are then `<shop-call-button>`, `<shop-room-button>`, `<shop-chat-ro
 
 ## Its look
 
-The look of Better Messages, drawn in shadow roots, so the styles of a theme do not reach in. Its colours and corners are the Better Messages custom properties, set on the page, such as `--bm-color-accent: 37, 99, 235` (red, green and blue). Right-to-left pages mirror it.
+The look of Better Messages, drawn in shadow roots, so the styles of a theme do not reach in. Right-to-left pages mirror it.
+
+- **Colours and corners** are the Better Messages custom properties, such as `--bm-color-accent: 37, 99, 235` (red, green and blue). Each element keeps its own in its shadow root, so set them on the elements themselves: `call-screen, chat-room, online-list { --bm-color-accent: 37, 99, 235; }`. Set there, they hold in light and dark alike.
+- **Light and dark** follow the system, or the page when it says which: `bm-messages-light` or `bm-messages-dark` on `<body>`, as for the screens of Better Messages, or a `color-scheme` naming one alone.
 
 ## From your own code
 
@@ -117,7 +183,7 @@ wordplusRealtimeUi.place( 'support:34:42', 34, 'video', { name: 'Ann' } );   // 
 wordplusRealtimeUi.join( 'staff:daily', 'video', 'Staff meeting' );          // what <room-button> does
 ```
 
-It starts by itself once the page has loaded. It uses the page rooms and calls (`wordplusRealtimeCalls.page()`), so your own code on the same page shares its line and its calls.
+It starts by itself once the page has loaded, with the settings `call_screen()` printed. `wordplusRealtimeUi.start( { lang, strings, add } )` starts it now, or gives it other settings: `lang` the language by two letters, `strings` words of your own by their English text, `add` whether it offers Add Person. It uses the page rooms and calls (`wordplusRealtimeCalls.page()`), so your own code on the same page shares its line and its calls.
 
 ## Your own screen for the calls of your plugin
 

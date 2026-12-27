@@ -2,6 +2,8 @@
 
 A room carries events to every page that joined it. Your server sends to it ([sending from your server](sending.md)), and pages may send to it too, as its rule allows ([events from the page](events.md)). A plugin declares the rooms it owns once, by pattern, with what they keep and allow, and decides who may join each.
 
+Whole examples, with their rules and pages: [live updates](https://docs.wordplus.cloud/use-cases/live-updates/), [chat](https://docs.wordplus.cloud/use-cases/chat/), [who is online](https://docs.wordplus.cloud/use-cases/online/) and [editing together](https://docs.wordplus.cloud/use-cases/collaboration/).
+
 ## Names
 
 - **Up to 200 characters** of `A-Z a-z 0-9 _ - = @ , . ; :`. `order:42` and `chat:34:42` are the usual shape.
@@ -10,26 +12,45 @@ A room carries events to every page that joined it. Your server sends to it ([se
 
 ## Owning rooms
 
+Three kinds of room, each named after what it is about: `order:42` for an order, `chat:34:42` for the chat of users 34 and 42, the smaller id first, and `product:7` for the page of a product.
+
+Your plugin decides who may join. A page that joins asks your site first, and a rule answers: a function your plugin declares once for every room whose name fits a pattern, such as `order:{id}`. WordPlus Cloud then holds the page to the answer, and to the options beside it. These rules say:
+
+1. **An order room** lets in the customer of the order and the shop staff, and keeps its last 20 events for a page that reconnects.
+2. **A chat room** lets in the two people in its name, lists who is in it, and lets their pages send messages, typing and read ticks. The messages reach your site too, to keep.
+3. **A product room** lets in anyone, signed in or not, with no rule to ask, and counts them.
+
 ```php
 add_action( 'plugins_loaded', function () {
-	// The order of Ben: him, and the shop staff.
+	// 1. The order rooms, such as order:42: its customer and the shop staff.
 	wordplus_realtime()->room( 'order:{id}', function ( $user_id, array $p ) {
-		return $user_id > 0 && ( my_shop_customer_of( (int) $p['id'] ) === $user_id || user_can( $user_id, 'manage_woocommerce' ) );
+		// A visitor who is not signed in.
+		if ( $user_id <= 0 ) {
+			return false;
+		}
+
+		// The customer of the order.
+		if ( my_shop_customer_of( (int) $p['id'] ) === $user_id ) {
+			return true;
+		}
+
+		// The shop staff.
+		return user_can( $user_id, 'manage_woocommerce' );
 	}, array( 'history' => 20 ) );
 
-	// The chat of Ann and Ben: those two only. They send messages, typing and read ticks.
+	// 2. The chat rooms, such as chat:34:42: the two people in the name.
 	wordplus_realtime()->room( 'chat:{a}:{b}', function ( $user_id, array $p ) {
 		return in_array( (string) $user_id, array( $p['a'], $p['b'] ), true );
 	}, array( 'presence' => true, 'history' => 50, 'emit' => array( 'message', 'typing', 'read' ), 'webhook' => array( 'message' ) ) );
 
-	// The page of the product: anyone, signed in or not, and how many are looking.
+	// 3. The product rooms, such as product:7: anyone, counted.
 	wordplus_realtime()->room( 'product:{id}', null, array( 'public' => true, 'count' => true ) );
 } );
 ```
 
 - **`{name}` matches one or more characters** other than `:` and `.`, as few as the rest of the pattern allows. The rule gets them as `$p['name']`.
 - **The rule with the most characters of its own wins.** On a tie, the one declared first. A room no rule matches is refused with `no_rule`.
-- **`$user_id`** is the site user: the id of a WordPress user, a visitor negative id a plugin gives (`wordplus_realtime_visitor_id`, as Better Messages does for its guests), or 0 for nobody.
+- **`$user_id`** is the site user: the id of a WordPress user, a visitor's negative id (the one every WordPlus plugin on the site shares, or one your plugin gives through `wordplus_realtime_visitor_id`), or 0 for nobody.
 - **The answer** is `false`, `true`, or an array for that user: `info`, what the members of a presence room see of them (their name and picture by default), and `emit` or `readOnly` to narrow what they may send.
 - **When it runs:** the page asks for every room it joins in the same moment in one request, and keeps each token until 10 minutes before it expires, across reconnects and moves. Your rule runs when a page first joins and when its token is renewed (6 hours by default, the filter `wordplus_realtime_token_ttl`, at most a day).
 
@@ -41,7 +62,7 @@ add_action( 'plugins_loaded', function () {
 | `count` | off | A live count of who is in it, at any size, without a list. Presence counts too |
 | `history` | none | Events kept for pages that reconnect: a number, up to 1,000, for 5 minutes. Or `array( 'last' => 50, 'days' => 0.002 )` for less (0.002 of a day is about 3 minutes) |
 | `emit` | none | Events pages may send to the room: names, or `'*'` for any ([events from the page](events.md)) |
-| `webhook` | none | Which of the page events your server gets too ([webhooks](sending.md#webhooks)) |
+| `webhook` | none | Which of the page events your server gets too ([events from WordPlus Cloud](sending.md#events-from-wordplus-cloud)) |
 | `public` | off | Anyone may join, signed in or not. A public room with no rule has its grant in every page, which a cache may keep. Not sealed |
 | `seal` | on | Its events, its member info and its history are sealed with the room key ([encryption](encryption.md)) |
 
@@ -70,7 +91,7 @@ rt.leave( 'order:42' );
 - **`page()` is the rooms of the page,** the same for the code of every plugin and the call screen. `join()` gives the same room for the same name.
 - **Events reach a listener opened:** you never handle sealed values.
 - **`meta.from`** is the user who sent it from a page, as the site vouched for them, or nothing for your server. `meta.id` and `meta.at` are the kept event id and time.
-- **The events of the room itself** are `joined`, `join`, `leave`, `count` and `error`, and `connected`, `disconnected` and `moved` on `rt`. Nobody can send them.
+- **The events of the room itself** are `joined`, `join`, `leave`, `count`, `error` and `kicked`, and `connected`, `disconnected` and `moved` on `rt`. The names kept for the rooms themselves, which nobody can send, are `joined`, `join`, `leave`, `count`, `error`, `kicked`, `connect`, `disconnect`, `connect_error`, `state` and `online`.
 - **`rt.on( 'error', fn )`** hears the connection refused, with `{ code }`: `not_included`, `not_licensed`, `wrong_origin` … ([errors](errors.md)).
 
 ![Ann marks order 42 of Ben as paid in her browser, and the order page of Ben shows Paid at once](https://docs.wordplus.cloud/img/wordpress/channels-order-live.webp)

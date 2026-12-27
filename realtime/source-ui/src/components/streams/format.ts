@@ -68,6 +68,24 @@ export function relative( at : number, now : number ) : string {
     }
 }
 
+// 17000 → "17,000", every digit of it, as the page's language writes it: a number someone types in elsewhere.
+export function whole( n : number ) : string {
+    try {
+        return new Intl.NumberFormat( pageLocale() ).format( n );
+    } catch ( e ) {
+        return String( n );
+    }
+}
+
+// An amount of money, "$0.02", as the page's language writes it.
+export function money( amount : number, currency : string ) : string {
+    try {
+        return new Intl.NumberFormat( pageLocale(), { style: 'currency', currency, currencyDisplay: 'narrowSymbol' } ).format( amount );
+    } catch ( e ) {
+        return amount.toFixed( 2 ) + ' ' + currency;
+    }
+}
+
 // 1234 → "1,234"; 12345 → "12K", as the page's language writes them.
 export function count( n : number ) : string {
     try {

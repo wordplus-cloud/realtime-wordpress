@@ -8,8 +8,11 @@ import {num, pairOf, transportOf, type Stat, type StatsTrack} from "./playback.j
 // Read from the browser's statistics of each sender (RTCStatsReport) when asked, two reads making the rates. Nothing is
 // sent anywhere. What it answers is plain data, in playback-types.ts.
 
-type Local = TrackPublication & { isMuted? : boolean };
-type Sender = { getParameters? : () => { encodings? : Array<{ rid? : string, active? : boolean, scaleResolutionDownBy? : number }> } };
+type Local = TrackPublication & { isMuted? : boolean, trackInfo? : { stereo? : boolean } };
+type Sender = { getParameters? : () => {
+    encodings? : Array<{ rid? : string, active? : boolean, scaleResolutionDownBy? : number, maxBitrate? : number }>,
+    codecs? : Array<{ mimeType? : string }>
+} };
 
 interface Before {
     at : number;
@@ -39,7 +42,7 @@ export class SendingReader {
     async read( room : Room ) : Promise<SendingStats | null> {
         const at = this.now();
         const video : VideoOut[] = [];
-        let audio : AudioOut | null = null;
+        const sounds : AudioOut[] = [];
         let transport : TransportOut | null = null;
         const seen = new Set<string>();
 
@@ -60,17 +63,19 @@ export class SendingReader {
                 if( local.isMuted ) continue;
                 video.push( this.picture( publication, track, stats, outbound, at, seen ) );
             } else if( publication.kind === 'audio' ){
-                audio = this.sound( local, stats, outbound[ 0 ]!, at, seen );
+                // Each sound on its own: a screen's beside the microphone, where one used to take the other's place.
+                sounds.push( this.sound( local, stats, outbound[ 0 ]!, at, seen ) );
             }
         }
 
         // What no longer goes out isn't kept.
         for( const key of this.before.keys() ) if( ! seen.has( key ) ) this.before.delete( key );
 
-        if( video.length === 0 && ! audio ) return null;
-        // The screen first: while it is shared, it is what the stream shows.
+        if( video.length === 0 && sounds.length === 0 ) return null;
+        // The screen first: while it is shared, it is what the stream shows. The microphone first of the sounds.
         video.sort( ( a, b ) => ( a.source === 'screen' ? 0 : 1 ) - ( b.source === 'screen' ? 0 : 1 ) );
-        return { at, video, audio, transport };
+        sounds.sort( ( a, b ) => ( a.source === 'microphone' ? 0 : 1 ) - ( b.source === 'microphone' ? 0 : 1 ) );
+        return { at, video, audio: sounds[ 0 ] ?? null, sounds, transport };
     }
 
     private picture( publication : TrackPublication, track : StatsTrack, stats : Map<string, Stat>, outbound : Stat[], at : number, seen : Set<string> ) : VideoOut {
@@ -129,8 +134,16 @@ export class SendingReader {
         const remote = typeof out.remoteId === 'string' ? stats.get( out.remoteId ) : undefined;
         const source = typeof out.mediaSourceId === 'string' ? stats.get( out.mediaSourceId ) : [ ...stats.values() ].find( ( s ) => s.type === 'media-source' );
         const level = Number( source?.audioLevel );
+        const parameters = ( ( publication.track as unknown as { sender? : Sender } | undefined )?.sender )?.getParameters?.();
+        const first = parameters?.codecs?.[ 0 ]?.mimeType;
+        const cap = Number( parameters?.encodings?.[ 0 ]?.maxBitrate );
+        const stereo = publication.trackInfo?.stereo;
         return {
+            source: String( publication.source ).startsWith( 'screen' ) ? 'screen' : 'microphone',
             codec: codecOf( stats, out.codecId ),
+            red: typeof first === 'string' ? first.toLowerCase() === 'audio/red' : null,
+            maxKbps: Number.isFinite( cap ) && cap > 0 ? Math.round( cap / 1000 ) : null,
+            stereo: typeof stereo === 'boolean' ? stereo : null,
             kbps: this.rates( ( publication.trackSid ?? 'audio' ) + ':' + out.ssrc, out, at, seen ).kbps,
             lossPct: percentOf( remote?.fractionLost ),
             jitterMs: Math.round( num( remote?.jitter ) * 1000 ),

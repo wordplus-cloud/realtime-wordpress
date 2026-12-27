@@ -39,10 +39,10 @@
  * window had to start), the codec goes out as the policy has it, unmeasured, as before. An encoder still starting is
  * never taken for one that drops frames. Every threshold is the node's to change (room-publish.ts, cameraTune()).
  */
-import {backupFor, cameraCodecOrder, cameraCodecRecord, cameraCodecRecords, cameraFinding, cameraRuleOrder, cameraRules, cameraTune, choiceHeight, encodesInHardware, hardwareFromCaps,
+import {backupFor, cameraCodecOrder, cameraCodecRecord, cameraCodecRecords, cameraEnvironment, cameraFinding, cameraRuleOrder, cameraRules, cameraTune, choiceHeight, encodesInHardware, hardwareFromCaps,
     knownAdapter, rememberAdapter, rememberCameraCodec, roomCallChoice, rulesNeedGpu, uncheckedBrowser, CAMERA_STEP_DOWN_HEIGHT, CAMERA_TUNE_DEFAULTS, CAMERA_TUNE_RANGES,
-    VP9_TOP_HEIGHT, cameraMaxHeight, cameraPublish,
-    type CameraChoice, type CameraCodec, type CameraCodecCaps, type CameraCodecOptions, type CameraCodecResult, type CameraTune} from "./room-publish.js";
+    VP9_TOP_HEIGHT, cameraMaxHeight, cameraPublish, settingNumber,
+    type CallSettings, type CameraChoice, type CameraCodec, type CameraCodecCaps, type CameraCodecOptions, type CameraCodecResult, type CameraTune} from "./room-publish.js";
 import {isHardwareEncoder} from "./encoder-watch.js";
 
 /** How long the loopback may take to connect (its first frame may take longer: as long as a measuring still fits). */
@@ -77,6 +77,48 @@ export const CHECK_MAX_FRAME_SHARE = CAMERA_TUNE_DEFAULTS.passEncode;
 export const CHECK_MIN_FRAMES = 6;
 /** The share of the time limited by bandwidth over which the loopback said too little (its estimate not risen yet). */
 const CHECK_MAX_BANDWIDTH_SHARE = 0.5;
+/**
+ * A layered encoding's (VP9 or AV1 SVC) time a picture against its layers' average: Chrome gives each spatial layer the
+ * time from its picture's start to that layer's end and counts each as a frame encoded and sent (libwebrtc's
+ * FrameEncodeMetadataWriter stamps one start a picture for every layer, SendStatisticsProxy adds each layer's), so
+ * totalEncodeTime over the pictures counts what comes before the last layer two or three times. Measured in a loopback
+ * (Chromium 153, a Mac, 10 fps, the layers' times seen leaving the encoder): a picture's time came to 1.2 to 1.5 times
+ * its layers' average, against 2 to 2.5 times for that sum (VP9 L3T3 at 1080: 26 ms summed, 9.8 to 11 a picture).
+ */
+export const SVC_PICTURE_SHARE = 1.5;
+/** The share of the camera's frames sent that is every one of them, for a verdict on its time alone (judgeEncoder()). */
+export const CHECK_KEPT_ALL_SHARE = 0.95;
+
+/**
+ * 1.0.53: the check's own numbers, the node's to change without a client update (check.connectMs, check.warmupMs,
+ * check.keepUpMs, check.windowMs, check.minFrames, check.bandwidthShare, check.pollMs, check.headroom,
+ * check.fallbackKbps): the constants here without settings.
+ */
+export interface CheckNumbers {
+    connectMs: number;
+    warmupMs: number;
+    keepUpMs: number;
+    windowMs: number;
+    minFrames: number;
+    bandwidthShare: number;
+    pollMs: number;
+    headroom: number;
+    fallbackKbps: number;
+}
+
+export function checkNumbers( settings?: CallSettings | null ): CheckNumbers {
+    return {
+        connectMs: settingNumber( settings, 'check.connectMs', CAMERA_CHECK_CONNECT_MS ),
+        warmupMs: settingNumber( settings, 'check.warmupMs', CAMERA_CHECK_WARMUP_MS ),
+        keepUpMs: settingNumber( settings, 'check.keepUpMs', CAMERA_CHECK_KEEPUP_MS ),
+        windowMs: settingNumber( settings, 'check.windowMs', CAMERA_CHECK_WINDOW_MS ),
+        minFrames: settingNumber( settings, 'check.minFrames', CHECK_MIN_FRAMES ),
+        bandwidthShare: settingNumber( settings, 'check.bandwidthShare', CHECK_MAX_BANDWIDTH_SHARE ),
+        pollMs: settingNumber( settings, 'check.pollMs', CAMERA_CHECK_POLL_MS ),
+        headroom: settingNumber( settings, 'check.headroom', CHECK_INFER_HEADROOM ),
+        fallbackKbps: settingNumber( settings, 'check.fallbackKbps', 1500 )
+    };
+}
 
 /** What a loopback's stats said over its window: the counts between two readings. */
 export interface EncoderSample {
@@ -109,6 +151,20 @@ export interface EncoderSample {
     late?: EncoderSample;
     /** the lines of the picture it encoded at the end (outbound-rtp frameHeight, the top layer's): the CPU may have shrunk it */
     frameHeight?: number;
+    /**
+     * the spatial layers of a picture, as the browser names its encoding (outbound-rtp scalabilityMode: L3T3_KEY 3, and
+     * L2T3_KEY where it runs two at a small size); missing: not said (pictureLayers())
+     */
+    layers?: number;
+}
+
+/**
+ * The frames a picture makes, each counted as encoded and as sent: its spatial layers where the browser names them,
+ * else the frames encoded over the camera's where clearly more than one (a browser that doesn't say), else one.
+ */
+export function pictureLayers( s: Pick<EncoderSample, 'captured' | 'encoded' | 'layers'> ): number {
+    if( ( s.layers ?? 0 ) >= 1 ) return s.layers!;
+    return s.captured > 0 && s.encoded > s.captured * 1.5 ? Math.max( 1, Math.round( s.encoded / s.captured ) ) : 1;
 }
 
 /** What a check found of one codec: its result (null: too little to tell), and the numbers it was found by. */
@@ -131,6 +187,21 @@ export interface CameraCheckVerdict {
     fps?: number;
     /** the lines it encoded at the end (EncoderSample.frameHeight) */
     frameHeight?: number;
+    /** how its warm-up went, wherever the loopback was set up (1.0.58): what an unsure verdict says beside its why */
+    warmup?: CheckWarmup;
+}
+
+/**
+ * How a measurement's warm-up went (measureCameraEncoder()): a check that gave up as "slow-start" says only that, and a
+ * trace needs these to tell an encoder slow to give its first frame from one that gave it and then sent too few.
+ */
+export interface CheckWarmup {
+    /** ms from the loopback's start to the encoder's first frame; null: none came */
+    firstFrameMs: number | null;
+    /** the most of the camera's frames it sent over any CAMERA_CHECK_KEEPUP_MS of the warm-up (passSent to keep up); null: none read */
+    bestShare: number | null;
+    /** what the browser said held the encoder back at its last reading (qualityLimitationReason: none, bandwidth, cpu, other); '' not said */
+    limit: string;
 }
 
 /**
@@ -144,23 +215,31 @@ export interface CameraCheckVerdict {
  *   CHECK_MIN_SENT_SHARE of the camera's frames;
  * - software: `cpu` where the CPU held it back over CHECK_MAX_CPU_SHARE of the window, a picture took over
  *   CHECK_MAX_FRAME_SHARE of its interval, or it sent under CHECK_MIN_SENT_SHARE;
- * - `pass` otherwise.
+ * - `pass` otherwise, and ("tight") where a picture took over CHECK_MAX_FRAME_SHARE of its interval but no more than
+ *   the interval, above CAMERA_STEP_DOWN_HEIGHT, while every frame was sent (CHECK_KEPT_ALL_SHARE) and the CPU never held it back: it keeps
+ *   up, and a call's CPU watch brings it down to CAMERA_STEP_DOWN_HEIGHT in place should it fall behind (camera-adapt.ts,
+ *   stepDownCamera()), where a verdict of too heavy would keep it there or move it to VP8 for good. A move's check
+ *   measures while the camera still goes out in its old codec, which slows it too.
  * Sending under CHECK_MIN_SENT_SHARE over the window while keeping up in its second half (`late`) is an encoder still
- * starting: too little to tell ("slow-start"), never drops nor cpu. The time a picture takes is the encoding time over
- * the pictures the camera gave, no more: an SVC encoding (VP9, AV1) counts each spatial layer's frame as encoded (Chrome's
- * VP9 L3T3 about 31 a second from a 15 fps camera), which spread a picture's time over two or three. The three shares
- * are the policy's tune's where given (passSent, passCpu, passEncode).
+ * starting: too little to tell ("slow-start"), never drops nor cpu. A layered encoding (VP9, AV1 SVC) counts each spatial
+ * layer's frame as encoded and as sent (pictureLayers()), so its frames sent are over its layers, and its time a picture
+ * is its layers' average time times SVC_PICTURE_SHARE, not their sum. The three shares are the policy's tune's where given
+ * (passSent, passCpu, passEncode).
  */
-export function judgeEncoder( codec: CameraCodec, wantHardware: boolean, s: EncoderSample, tune: Pick<CameraTune, 'passSent' | 'passCpu' | 'passEncode'> = CAMERA_TUNE_DEFAULTS ): CameraCheckVerdict {
+export function judgeEncoder( codec: CameraCodec, wantHardware: boolean, s: EncoderSample, tune: Pick<CameraTune, 'passSent' | 'passCpu' | 'passEncode'> = CAMERA_TUNE_DEFAULTS,
+    check: Pick<CheckNumbers, 'minFrames' | 'bandwidthShare'> = checkNumbers() ): CameraCheckVerdict {
     const base = { codec, implementation: s.implementation, hardware: s.hardware };
     const seconds = Math.max( s.elapsedMs, 1 ) / 1000;
     const none = ( why: string ): CameraCheckVerdict => ( { ...base, result: null, msPerFrame: null, sentShare: null, cpuShare: null, why } );
-    if( s.captured < CHECK_MIN_FRAMES || s.encoded <= 0 ) return none( 'few-frames' );
-    if( s.bandwidthSeconds / seconds > CHECK_MAX_BANDWIDTH_SHARE ) return none( 'bandwidth' );
+    if( s.captured < check.minFrames || s.encoded <= 0 ) return none( 'few-frames' );
+    if( s.bandwidthSeconds / seconds > check.bandwidthShare ) return none( 'bandwidth' );
 
     const sentShare = sentShareOf( s );
-    // the encoding time of a picture the camera gave: an SVC encoding's layer frames are no more pictures
-    const msPerFrame = s.encodeSeconds * 1000 / Math.max( 1, Math.min( s.encoded, s.captured ) );
+    // the encoding time of a picture the camera gave; a layered one's from its layers' average (SVC_PICTURE_SHARE)
+    const layers = pictureLayers( s );
+    const msPerFrame = layers > 1
+        ? s.encodeSeconds * 1000 / Math.max( 1, s.encoded ) * SVC_PICTURE_SHARE
+        : s.encodeSeconds * 1000 / Math.max( 1, Math.min( s.encoded, s.captured ) );
     const cpuShare = Math.min( 1, s.cpuSeconds / seconds );
     const fps = Math.min( 30, s.captureFps > 0 ? s.captureFps : s.captured / seconds );
     const numbers = { msPerFrame, sentShare, cpuShare, ...( fps > 0 ? { fps } : {} ), ...( s.frameHeight ? { frameHeight: s.frameHeight } : {} ) };
@@ -176,23 +255,32 @@ export function judgeEncoder( codec: CameraCodec, wantHardware: boolean, s: Enco
         return verdict( 'pass', 'ok' );
     }
     if( cpuShare > tune.passCpu ) return verdict( 'cpu', 'cpu' );
-    if( fps > 0 && msPerFrame > tune.passEncode * 1000 / fps ) return verdict( 'cpu', 'slow' );
+    if( fps > 0 && msPerFrame > tune.passEncode * 1000 / fps ){
+        // keeping up with every frame and nothing held back above the height a call steps it down to: its time alone
+        // fails nothing, while a picture fits its interval at all
+        const keptUp = sentShare >= CHECK_KEPT_ALL_SHARE && cpuShare === 0 && msPerFrame <= 1000 / fps && ( s.frameHeight ?? 0 ) > CAMERA_STEP_DOWN_HEIGHT;
+        return keptUp ? verdict( 'pass', 'tight' ) : verdict( 'cpu', 'slow' );
+    }
     if( sentShare < tune.passSent ) return starting ? none( 'slow-start' ) : verdict( 'cpu', 'drops' );
     return verdict( 'pass', 'ok' );
 }
 
+type SentCounts = Pick<EncoderSample, 'captured' | 'sent' | 'elapsedMs'> & Partial<Pick<EncoderSample, 'encoded' | 'layers'>>;
+
 // The share of the camera's frames a sample sent: an encoding sends 30 a second at most (the room's maxFramerate), so a
-// camera giving 60 isn't the encoder's to keep.
-function sentShareOf( s: Pick<EncoderSample, 'captured' | 'sent' | 'elapsedMs'> ): number {
+// camera giving 60 isn't the encoder's to keep. A layered encoding's pictures are its frames sent over its layers: each
+// layer's counts as one, so VP9 L3T3 read 100% sent whatever it dropped.
+function sentShareOf( s: SentCounts ): number {
     const given = s.elapsedMs > 0 ? Math.min( s.captured, s.elapsedMs / 1000 * 30 ) : s.captured;
-    return given > 0 ? Math.min( 1, s.sent / given ) : 0;
+    const pictures = s.sent / pictureLayers( { captured: s.captured, encoded: s.encoded ?? 0, layers: s.layers } );
+    return given > 0 ? Math.min( 1, pictures / given ) : 0;
 }
 
 /**
  * Whether an encoder keeps up with its camera over a stretch (the check's warm-up, CAMERA_CHECK_KEEPUP_MS): the camera
  * gave two frames or more, and it sent at least passSent of them.
  */
-export function keepsUp( s: Pick<EncoderSample, 'captured' | 'sent' | 'elapsedMs'>, passSent: number ): boolean {
+export function keepsUp( s: SentCounts, passSent: number ): boolean {
     return s.captured >= 2 && sentShareOf( s ) >= passSent;
 }
 
@@ -211,11 +299,12 @@ export const CHECK_INFER_HEADROOM = 0.8;
  * the lines it encoded at the end, which the CPU may already have shrunk: an encoder held back to `to` lines or under
  * doesn't fit them. Only a `cpu` verdict with its time and frame rate.
  */
-export function fitsLower( verdict: CameraCheckVerdict, to: number, tune: Pick<CameraTune, 'passEncode'> = CAMERA_TUNE_DEFAULTS ): boolean {
+export function fitsLower( verdict: CameraCheckVerdict, to: number, tune: Pick<CameraTune, 'passEncode'> = CAMERA_TUNE_DEFAULTS,
+    headroom: number = CHECK_INFER_HEADROOM ): boolean {
     if( verdict.result !== 'cpu' || verdict.msPerFrame === null || ! verdict.fps ) return false;
     const at = verdict.frameHeight || verdict.height || 0;
     if( at <= to ) return false;
-    return verdict.msPerFrame * ( to / at ) ** 2 <= tune.passEncode * CHECK_INFER_HEADROOM * 1000 / verdict.fps;
+    return verdict.msPerFrame * ( to / at ) ** 2 <= tune.passEncode * headroom * 1000 / verdict.fps;
 }
 
 type StatsLike = { forEach( fn: ( s: any ) => void ): void };
@@ -236,11 +325,21 @@ export interface EncoderCountsNow {
     known: boolean;
     /** the lines of the picture it encodes now (frameHeight, the tallest of its outbound streams); 0 not said */
     frameHeight: number;
+    /**
+     * the lines of the pictures the camera gives (media-source height), which its settings may not say: OBS Virtual
+     * Camera says 720 and gives 1080. 0 not said
+     */
+    sourceHeight: number;
+    /** what the browser says holds the encoder back now (qualityLimitationReason); '' not said */
+    limit: string;
+    /** the spatial layers of a picture, from its scalabilityMode (L3T3_KEY 3); 0 not said */
+    layers: number;
 }
 
 /** The sender's counts from its stats (an RTCStatsReport): its outbound-rtp's, summed, and its media-source's frames. */
 export function encoderCounts( report: StatsLike ): EncoderCountsNow {
-    const out: EncoderCountsNow = { at: 0, captured: 0, encoded: 0, sent: 0, encodeSeconds: 0, cpuSeconds: 0, bandwidthSeconds: 0, captureFps: 0, implementation: '', hardware: false, known: false, frameHeight: 0 };
+    const out: EncoderCountsNow = { at: 0, captured: 0, encoded: 0, sent: 0, encodeSeconds: 0, cpuSeconds: 0, bandwidthSeconds: 0, captureFps: 0, implementation: '', hardware: false, known: false, frameHeight: 0,
+        sourceHeight: 0, limit: '', layers: 0 };
     report.forEach( ( s ) => {
         if( s?.type === 'outbound-rtp' && ( ! s.kind || s.kind === 'video' ) ){
             out.at = Math.max( out.at, Number( s.timestamp ) || 0 );
@@ -254,9 +353,14 @@ export function encoderCounts( report: StatsLike ): EncoderCountsNow {
             if( name ) out.implementation = name;
             if( name || typeof s.powerEfficientEncoder === 'boolean' ) out.known = true;
             if( s.powerEfficientEncoder === true || ( name && isHardwareEncoder( name ) ) ) out.hardware = true;
+            if( s.qualityLimitationReason ) out.limit = String( s.qualityLimitationReason );
+            // the layers it runs, which Chrome names as it runs them: L2T3_KEY for an L3T3_KEY asked at 480 lines or under
+            const spatial = /^L(\d)T\d/.exec( String( s.scalabilityMode ?? '' ) );
+            if( spatial ) out.layers = Math.max( out.layers, Number( spatial[1] ) );
         } else if( s?.type === 'media-source' && ( ! s.kind || s.kind === 'video' ) ){
             out.captured = Math.max( out.captured, Number( s.frames ) || 0 );
             out.captureFps = Math.max( out.captureFps, Number( s.framesPerSecond ) || 0 );
+            out.sourceHeight = Math.max( out.sourceHeight, Number( s.height ) || 0 );
         }
     } );
     return out;
@@ -276,7 +380,8 @@ export function sampleBetween( a: EncoderCountsNow, b: EncoderCountsNow ): Encod
         implementation: b.implementation,
         hardware: b.hardware,
         known: b.known,
-        ...( b.frameHeight ? { frameHeight: b.frameHeight } : {} )
+        ...( b.frameHeight ? { frameHeight: b.frameHeight } : {} ),
+        ...( b.layers ? { layers: b.layers } : {} )
     };
 }
 
@@ -294,6 +399,10 @@ export interface MeasureOptions {
     tune?: Pick<CameraTune, 'passSent' | 'passCpu' | 'passEncode'>;
     /** true once the camera is let go of: the measuring stops at once ("ended"), as when its track ends */
     stop?: () => boolean;
+    /** 1.0.53: the check's own numbers (checkNumbers()); the constants when not given */
+    numbers?: CheckNumbers;
+    /** 1.0.53: the node's settings, for the top layer it is measured at (cameraPublish(), cameraMaxHeight()) */
+    settings?: CallSettings | null;
 }
 
 const sleep = ( ms: number ) => new Promise<void>( ( resolve ) => setTimeout( resolve, ms ) );
@@ -354,7 +463,9 @@ function preferred( codec: CameraCodec, mesh: boolean ): RTCRtpCodec[] {
 /**
  * Measures codec on this device: the camera's picture (a clone of track, stopped after) through a loopback of two peer
  * connections in the page, at the room's top layer for codec (VP9 and AV1 as their one SVC stream), for
- * CAMERA_CHECK_WINDOW_MS after CAMERA_CHECK_WARMUP_MS; the verdict as judgeEncoder() gives it. Too little to tell
+ * CAMERA_CHECK_WINDOW_MS after CAMERA_CHECK_WARMUP_MS; the verdict as judgeEncoder() gives it. A camera whose pictures
+ * are taller than its settings say is scaled down to the lines measured before the window (EncoderCountsNow.sourceHeight,
+ * 1.0.56). Too little to tell
  * (result null, why "failed") where the browser can't run it or it didn't connect within CAMERA_CHECK_CONNECT_MS.
  *
  * Every wait in it ends by `until` ("timeout"), and every CAMERA_CHECK_POLL_MS it looks whether the camera was let go
@@ -368,6 +479,7 @@ export async function measureCameraEncoder( track: MediaStreamTrack, codec: Came
     if( gone() ) return failed( 'ended' );
     const codecs = preferred( codec, !! options.mesh );
     if( ! codecs.length ) return failed( 'unsupported' );
+    const n = options.numbers ?? checkNumbers( options.settings );
     const until = options.until ?? Date.now() + CAMERA_TUNE_RANGES.checkMs[1];
     // a step of the measuring, within until, given up at once when the camera is let go of
     const step = <T>( work: Promise<T> ): Promise<T> => new Promise<T>( ( resolve, reject ) => {
@@ -379,7 +491,7 @@ export async function measureCameraEncoder( track: MediaStreamTrack, codec: Came
             clearTimeout( timer );
             end();
         };
-        const poll = setInterval( () => { if( gone() ) finish( () => reject( new GaveUp( 'ended' ) ) ); }, CAMERA_CHECK_POLL_MS );
+        const poll = setInterval( () => { if( gone() ) finish( () => reject( new GaveUp( 'ended' ) ) ); }, n.pollMs );
         const timer = setTimeout( () => finish( () => reject( new GaveUp( gone() ? 'ended' : 'timeout' ) ) ), Math.max( 0, until - Date.now() ) );
         work.then( ( value ) => finish( () => resolve( value ) ), ( e ) => finish( () => reject( e ) ) );
     } );
@@ -390,12 +502,18 @@ export async function measureCameraEncoder( track: MediaStreamTrack, codec: Came
     try {
         captured = track.getSettings().height ?? 0;
     } catch {}
-    const height = Math.min( options.height ?? ( captured || 720 ), options.maxHeight ?? cameraMaxHeight( codec, wantHardware ) );
-    const publish = cameraPublish( codec, Math.max( height, 720 ), null );
-    const top = publish?.top ?? { maxBitrate: 1_500_000, maxFramerate: 30 };
+    const height = Math.min( options.height ?? ( captured || 720 ), options.maxHeight ?? cameraMaxHeight( codec, wantHardware, options.settings ) );
+    const publish = cameraPublish( codec, Math.max( height, 720 ), null, options.settings );
+    const top = publish?.top ?? { maxBitrate: n.fallbackKbps * 1000, maxFramerate: 30 };
     let clone: MediaStreamTrack | null = null;
     let a: RTCPeerConnection | null = null, b: RTCPeerConnection | null = null;
+    // the warm-up as it goes (CheckWarmup): when the loopback started and gave its first frame, the best share of the
+    // camera's frames sent over a keep-up stretch, and the browser's last word on what held the encoder back
+    let began = 0, firstAt = 0, best: number | null = null, limit = '';
+    const warmup = (): CheckWarmup => ( { firstFrameMs: firstAt ? firstAt - began : null, bestShare: best === null ? null : Math.round( best * 100 ) / 100, limit } );
+    const gaveUp = ( why: string ): CameraCheckVerdict => ( { ...failed( why ), ...( began ? { warmup: warmup() } : {} ) } );
     try {
+        began = Date.now();
         const pa = a = new RTCPeerConnection(), pb = b = new RTCPeerConnection();
         clone = track.clone();
         pa.onicecandidate = ( e ) => { if( e.candidate ) pb.addIceCandidate( e.candidate ).catch( () => {} ); };
@@ -418,25 +536,49 @@ export async function measureCameraEncoder( track: MediaStreamTrack, codec: Came
         await step( pa.setRemoteDescription( { type: 'answer', sdp: startingAt( answer.sdp ?? '', kbps ) } ) );
 
         const sender = transceiver.sender;
-        const counts = async () => encoderCounts( await step( sender.getStats() ) as unknown as StatsLike );
-        const connectBy = Math.min( Date.now() + CAMERA_CHECK_CONNECT_MS, until );
+        // the camera's own pictures, from the sender's stats: one taller than its settings say (OBS Virtual Camera says
+        // 720 and gives 1080) reached the encoder whole on the budget of the lines measured, had its frames taken off
+        // and was brought down by the browser for bandwidth, all before the window could start, so its check ended
+        // unsure every time. Scaled down to those lines once, as a camera that says its size is, and only before the
+        // window starts
+        let fitting = true;
+        const fit = async ( c: EncoderCountsNow ) => {
+            const scale = c.sourceHeight / height;
+            if( ! fitting || scale <= ( encoding.scaleResolutionDownBy ?? 1 ) + 0.05 ) return;
+            fitting = false;
+            try {
+                const params = sender.getParameters();
+                if( ! params.encodings?.[0] ) return;
+                params.encodings[0].scaleResolutionDownBy = scale;
+                await step( sender.setParameters( params ) );
+                encoding.scaleResolutionDownBy = scale;
+            } catch( e ) {
+                if( e instanceof GaveUp ) throw e;
+            }
+        };
+        const counts = async () => {
+            const c = encoderCounts( await step( sender.getStats() ) as unknown as StatsLike );
+            if( c.limit ) limit = c.limit;
+            await fit( c );
+            return c;
+        };
+        const connectBy = Math.min( Date.now() + n.connectMs, until );
         // the latest the window may start and still end by until
-        const lastStart = until - CAMERA_CHECK_WINDOW_MS - CAMERA_CHECK_POLL_MS;
+        const lastStart = until - n.windowMs - n.pollMs;
         // connected and encoding: the first frame out of the encoder, waited for as long as a measuring still fits after
         // it (a hardware encoder's first session in a browser gives it late)
-        let firstAt = 0;
         for( ;; ){
             // looked at each time round too: a wait as long as step()'s own look ends before it
-            if( gone() ) return failed( 'ended' );
-            if( pa.connectionState === 'failed' || pa.connectionState === 'closed' ) return failed();
+            if( gone() ) return gaveUp( 'ended' );
+            if( pa.connectionState === 'failed' || pa.connectionState === 'closed' ) return gaveUp( 'failed' );
             const connected = pa.connectionState === 'connected';
-            if( ! connected && Date.now() > connectBy ) return failed( Date.now() > until ? 'timeout' : 'failed' );
+            if( ! connected && Date.now() > connectBy ) return gaveUp( Date.now() > until ? 'timeout' : 'failed' );
             if( connected && ( await counts() ).encoded > 0 ){
                 firstAt = Date.now();
                 break;
             }
-            if( Date.now() + CAMERA_CHECK_WARMUP_MS > lastStart ) return failed( 'slow-start' );
-            await step( sleep( CAMERA_CHECK_POLL_MS ) );
+            if( Date.now() + n.warmupMs > lastStart ) return gaveUp( 'slow-start' );
+            await step( sleep( n.pollMs ) );
         }
         // the warm-up: CAMERA_CHECK_WARMUP_MS at least, and until the encoder keeps up with its camera (sent passSent of
         // what it gave over the last CAMERA_CHECK_KEEPUP_MS). Not by the latest start: an encoder still starting, too
@@ -450,23 +592,27 @@ export async function measureCameraEncoder( track: MediaStreamTrack, codec: Came
                 readings.push( { at: now, counts: c } );
                 // the latest reading a whole stretch back
                 let from: { at: number, counts: EncoderCountsNow } | undefined;
-                for( const r of readings ) if( now - r.at >= CAMERA_CHECK_KEEPUP_MS ) from = r;
-                if( from && now - firstAt >= CAMERA_CHECK_WARMUP_MS && keepsUp( sampleBetween( from.counts, c ), passSent ) ) return c;
-                if( Date.now() + CAMERA_CHECK_POLL_MS > lastStart ) return null;
-                await step( sleep( CAMERA_CHECK_POLL_MS ) );
+                for( const r of readings ) if( now - r.at >= n.keepUpMs ) from = r;
+                const stretch = from && sampleBetween( from.counts, c );
+                if( stretch && stretch.captured > 0 ) best = Math.max( best ?? 0, sentShareOf( stretch ) );
+                if( stretch && now - firstAt >= n.warmupMs && keepsUp( stretch, passSent ) ) return c;
+                if( Date.now() + n.pollMs > lastStart ) return null;
+                await step( sleep( n.pollMs ) );
             }
         };
         const first = await warmed();
-        if( ! first ) return failed( 'slow-start' );
+        if( ! first ) return gaveUp( 'slow-start' );
+        fitting = false;
         // the window, read at its middle too: an encoder rising through it is still starting (judgeEncoder, `late`)
-        await step( sleep( CAMERA_CHECK_WINDOW_MS / 2 ) );
+        await step( sleep( n.windowMs / 2 ) );
         const middle = await counts();
-        await step( sleep( CAMERA_CHECK_WINDOW_MS / 2 ) );
+        await step( sleep( n.windowMs / 2 ) );
         const last = await counts();
-        if( gone() ) return failed( 'ended' );
-        return { ...judgeEncoder( codec, wantHardware, { ...sampleBetween( first, last ), late: sampleBetween( middle, last ) }, options.tune ), height };
+        if( gone() ) return gaveUp( 'ended' );
+        return { ...judgeEncoder( codec, wantHardware, { ...sampleBetween( first, last ), late: sampleBetween( middle, last ) }, options.tune, n ), height,
+            warmup: warmup() };
     } catch( e ) {
-        return failed( e instanceof GaveUp ? e.message : 'failed' );
+        return gaveUp( e instanceof GaveUp ? e.message : 'failed' );
     } finally {
         try { clone?.stop(); } catch {}
         try { a?.close(); } catch {}
@@ -676,15 +822,34 @@ export async function checkedCameraChoice( track: MediaStreamTrack | null | unde
     // a camera already out: what's remembered decides (a rule's first in software only once it passed), nothing measured
     if( options.live ) return { ...roomCallChoice( caps, agent, options ), checked: [], source: tests.length ? 'memory' : 'default', checkMs: Date.now() - started, tests };
 
-    // a rule naming a graphics maker waits for the adapter's name (300 ms at most, once a page); only then is it asked
-    if( options.gpu === undefined && rulesNeedGpu( cameraRules( options.policy ) ) ) options.gpu = ( await graphicsAdapter() ) ?? null;
-    if( gone() ) return today();
+    // a rule naming a graphics maker, for a machine like this one, waits for the adapter's name (300 ms at most, once a
+    // page); only then is it asked. The camera control's spinner shows from the start of that wait, as the check's own.
+    let spinning = false;
+    if( options.gpu === undefined && rulesNeedGpu( cameraRules( options.policy ), cameraEnvironment( agent ) ) ){
+        spinning = true;
+        running++;
+        announce();
+        options.gpu = ( await graphicsAdapter() ) ?? null;
+    }
+    const unspin = () => {
+        if( ! spinning ) return;
+        spinning = false;
+        running--;
+        announce();
+    };
+    if( gone() ){
+        unspin();
+        return today();
+    }
     // a camera turned on is measured only on a machine a camera rule names (cameraRuleOrder(): by default Windows and
     // Linux, where hardware H.264 was seen freezing; the node's rules where it sends them, none for `rules: []`): every
     // other starts as today at once, no spinner. A Mac's first hardware session in a browser starts 2 s late and slow,
     // so its check ends unsure every day for nothing (the mesh lab, 2026-10-23). A move's pick (`move`) measures on
     // any machine.
-    if( ! options.move && cameraRuleOrder( agent, options ) === null ) return today();
+    if( ! options.move && cameraRuleOrder( agent, options ) === null ){
+        unspin();
+        return today();
+    }
     const order = cameraCodecOrder( agent, hardware, options );
     // a rule's first codec in software (by default VP9 on Windows and Linux) is never taken unmeasured
     const ruleFirst = cameraRuleOrder( agent, options ) !== null && order[0] !== 'vp8' && ! encodesInHardware( order[0], agent, hardware, options );
@@ -704,14 +869,21 @@ export async function checkedCameraChoice( track: MediaStreamTrack | null | unde
     };
     const measure = options.measure ?? measureCameraEncoder;
     const deadline = started + ( options.budgetMs ?? tune.checkMs );
+    // 1.0.53: the check's own numbers, the node's to change
+    const settings = options.policy?.settings ?? null;
+    const checkNos = checkNumbers( settings );
+    const measureMinMs = checkNos.warmupMs + checkNos.windowMs + 300;
     // the lines this camera gives, which VP9 in software is tried at up to VP9_TOP_HEIGHT
     let lines = options.height ?? 0;
     try {
         lines ||= track!.getSettings().height ?? 0;
     } catch {}
 
-    running++;
-    announce();
+    // spinning since the adapter's name was asked, or from now: the finally below ends it either way
+    if( ! spinning ){
+        running++;
+        announce();
+    }
     try {
         for( const [ i, codec ] of order.entries() ){
             const inHardware = encodesInHardware( codec, agent, hardware, options );
@@ -732,12 +904,12 @@ export async function checkedCameraChoice( track: MediaStreamTrack | null | unde
             if( found === 'unsure' ) return { ...unchecked(), source: 'memory' };
             // the rule's first in software, unmeasured or measured too little: today's choice, the same whoever gives up
             const onlyMeasured = i === 0 && ruleFirst;
-            if( deadline - Date.now() < MEASURE_MIN_MS ){
+            if( deadline - Date.now() < measureMinMs ){
                 // out of time: anything else goes as the order has it (VP9 passed at fewer lines: at those)
                 return onlyMeasured && ! passedLower ? unchecked() : choice( codec, passedLower ? 'memory' : 'default' );
             }
             const verdict = await measure( track!, codec, inHardware, { height: options.height, ...( layered ? { maxHeight: VP9_TOP_HEIGHT } : {} ),
-                mesh: options.h265, until: deadline, tune, stop: given.stop } );
+                mesh: options.h265, until: deadline, tune, stop: given.stop, numbers: checkNos, settings } );
             // let go of meanwhile: nothing more is measured, nothing written
             if( gone() ) return unchecked();
             const at = verdict.height ?? CAMERA_STEP_DOWN_HEIGHT;
@@ -756,7 +928,7 @@ export async function checkedCameraChoice( track: MediaStreamTrack | null | unde
             }
             // VP9 its CPU can't carry at its lines, but would at CAMERA_STEP_DOWN_HEIGHT (passed there before, or by the
             // same measurement, fitsLower()): remembered too heavy at its lines, and out at CAMERA_STEP_DOWN_HEIGHT
-            if( layered && verdict.result === 'cpu' && at > CAMERA_STEP_DOWN_HEIGHT && ( passedLower || fitsLower( verdict, CAMERA_STEP_DOWN_HEIGHT, tune ) ) ){
+            if( layered && verdict.result === 'cpu' && at > CAMERA_STEP_DOWN_HEIGHT && ( passedLower || fitsLower( verdict, CAMERA_STEP_DOWN_HEIGHT, tune, checkNos.headroom ) ) ){
                 rememberCameraCodec( codec, { result: 'cpu', ...numbers, height: at }, agent );
                 return choice( codec, 'check', CAMERA_STEP_DOWN_HEIGHT );
             }

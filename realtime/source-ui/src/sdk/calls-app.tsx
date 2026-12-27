@@ -6,8 +6,11 @@ import type { CallContextInterface } from "../components/calls/context.ts";
 import { usePrivateCall } from "./use-private-call.ts";
 import { useGroupCall } from "./use-group-call.ts";
 import { infoOf, type SdkCall, type SdkGroupCall } from "./types.ts";
-import type { CallsController, Showing } from "./controller.ts";
+import type { CallsController, JoinMedia, Showing } from "./controller.ts";
+import { soundOn, useSoundHeld } from "./sound.ts";
 import { Piece } from "../pieces.tsx";
+import Icon from "../primitives/icons.tsx";
+import { _x } from "../inc/globals.ts";
 
 /**
  * What draws a call on the screen: ours (the kit's CallScreen), or an app's own copy of it (`npx @wordplus/realtime-ui
@@ -41,13 +44,23 @@ export default function CallsApp( { controller, view = CallScreen }: { controlle
         };
     }, [ controller, holder ] );
 
+    // A call arriving in a spot off the screen would show nowhere: whoever just answered it sees nothing, and the other side,
+    // told nothing here shows its camera, stops sending it until they scroll to it (realtime-client's calls/view.ts). Once,
+    // as it arrives: the page is theirs to scroll after that. A group call the page joined by itself (`media`) leaves it
+    // where they are reading.
+    const spot = shown.spot;
+    useLayoutEffect( () => {
+        const showing = controller.snapshot().showing;
+        if ( spot && ! ( showing?.kind === 'group' && showing.media ) ) spot.scrollIntoView( { block: "nearest" } );
+    }, [ controller, spot ] );
+
     return <>
         { shown.rings.length > 0 && <div className="realtime-call-rings">
             { shown.rings.map( ( ring ) => {
                 const info = infoOf( ring.info );
                 const props = { user_id: ring.from, name: info.name, type: ring.type,
                     onAnswer: () => void controller.answer( ring ), onReject: () => controller.decline( ring ) };
-                return <div key={ ring.id } className="realtime-call-ring bm-toast-site-call" data-call={ ring.call } part="ring-card">
+                return <div key={ ring.id } className="realtime-call-ring wplus-toast-site-call" data-call={ ring.call } part="ring-card">
                     <Piece name="RingCard" props={ props }><IncomingCallCard { ...props } /></Piece>
                 </div>;
             } ) }
@@ -89,12 +102,18 @@ function moveHolder( holder: HTMLDivElement, home: HTMLElement, spot: HTMLElemen
 type BesideChat = { shown: boolean; toggle: CallsController[ 'showChat' ] } | null;
 
 function CallWindow( { showing, close, view, chat }: { showing: Showing, close: ( notice: string | null ) => void, view: CallView, chat: BesideChat } ) {
+    // The others' sound held back by the browser until the person clicks, as on a page that joined by itself: a click
+    // anywhere plays it, and this says so (sound.ts).
+    const silent = useSoundHeld();
     // A key per call, so a call that becomes a group call starts its screen afresh.
-    // `.bm-call-surface` carries the stage's colours, as Better Messages' call surface does.
-    return <div className="realtime-call-window bm-call-surface" part="call-window" data-layout={ showing.kind === 'call' ? 'private' : showing.type }>
+    // `.wplus-call-surface` carries the stage's colours, as Better Messages' call surface does.
+    return <div className="realtime-call-window wplus-call-surface" part="call-window" data-layout={ showing.kind === 'call' ? 'private' : showing.type }>
         { showing.kind === 'call'
             ? <PrivateWindow key={ showing.call.id } call={ showing.call } peer={ showing.peer } close={ close } view={ view } chat={ chat } adding={ { people: showing.people, addPerson: showing.add } } />
-            : <GroupWindow key="group" group={ showing.group } type={ showing.type } close={ close } view={ view } chat={ chat } adding={ { people: showing.people, addPerson: showing.add } } /> }
+            : <GroupWindow key="group" group={ showing.group } type={ showing.type } media={ showing.media } close={ close } view={ view } chat={ chat } adding={ { people: showing.people, addPerson: showing.add } } /> }
+        { silent && <button type="button" className="realtime-call-sound" part="call-sound" onClick={ soundOn }>
+            <Icon name="speakerOff" size={ 18 } />{ _x( 'Turn sound on', 'Call Screen', 'bp-better-messages' ) }
+        </button> }
     </div>;
 }
 
@@ -108,7 +127,7 @@ function PrivateWindow( { call, peer, close, adding, view: View, chat }: { call:
     return <View call={ withChat( context, chat ) } layout="private" />;
 }
 
-function GroupWindow( { group, type, close, adding, view: View, chat }: { group: SdkGroupCall, type: 'audio' | 'video', close: ( notice: string | null ) => void, adding: Parameters<typeof useGroupCall>[ 3 ], view: CallView, chat: BesideChat } ) {
-    const context = useGroupCall( group, type, close, adding );
+function GroupWindow( { group, type, media, close, adding, view: View, chat }: { group: SdkGroupCall, type: 'audio' | 'video', media?: JoinMedia, close: ( notice: string | null ) => void, adding: Parameters<typeof useGroupCall>[ 3 ], view: CallView, chat: BesideChat } ) {
+    const context = useGroupCall( group, type, close, adding, media );
     return <View call={ withChat( context, chat ) } layout={ type === 'video' ? 'group-video' : 'group-audio' } />;
 }

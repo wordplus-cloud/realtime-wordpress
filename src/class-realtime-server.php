@@ -48,7 +48,7 @@ if ( ! class_exists( 'WordPlus_Realtime_Answer' ) ) {
 }
 
 if ( ! class_exists( 'WordPlus_Realtime_User' ) ) {
-	/** A user as the realtime server knows them: their state, taking them out of everything at once, asking their pages. */
+	/** A user as the realtime server knows them: their state, taking them out of everything at once, asking their pages, telling it what changed. */
 	final class WordPlus_Realtime_User {
 		/** @var WordPlus_Realtime */
 		private $realtime;
@@ -118,6 +118,37 @@ if ( ! class_exists( 'WordPlus_Realtime_User' ) ) {
 			}
 
 			return $out;
+		}
+
+		/**
+		 * Tells the realtime server now what the next identity of the user would: their entry in the directory
+		 * (keys()->profile(), none for a user cut off from the keys, which it forgets) and whether they hide
+		 * (`wordplus_realtime_hidden`). Their open pages follow at once, rather than when their token is renewed. Call it
+		 * when their name, picture, listing or "hide my status" changes, after the response or in a job: it may wait 2
+		 * seconds for the realtime servers. Never throws.
+		 *
+		 * @return true|WP_Error `profile_failed` when the hidden state held but the entry wasn't kept, `http_404` from a
+		 *                       realtime server from before this
+		 */
+		public function refresh() {
+			try {
+				if ( ! $this->realtime->available() ) {
+					return new WP_Error( 'not_connected', 'The site is not connected to WordPlus Cloud.' );
+				}
+
+				$user    = 1 === preg_match( '/^-?\d{1,19}$/D', $this->id ) ? (int) $this->id : $this->id;
+				$keys    = $this->realtime->keys();
+				$profile = is_int( $user ) && $keys->user_has_keys( $user ) ? $keys->profile( $user ) : null;
+				$body    = null === $profile ? array( 'profile' => null ) : array( 'profile' => $profile['pd'], 'pdh' => $profile['pdh'] );
+
+				$body['hidden'] = true === apply_filters( 'wordplus_realtime_hidden', false, $user );
+
+				$answer = $this->realtime->request( 'POST', $this->path . '/profile', $body );
+
+				return is_wp_error( $answer ) ? $answer : true;
+			} catch ( \Throwable $e ) {
+				return new WP_Error( 'refresh_failed', $e->getMessage() );
+			}
 		}
 	}
 }
@@ -225,6 +256,22 @@ if ( ! class_exists( 'WordPlus_Realtime_Call' ) ) {
 				}
 			}
 			$changed = WordPlus_Realtime_Answer::field( $this->realtime->request( 'POST', $this->path . '/permit', $body ), 'changed', false );
+
+			return is_wp_error( $changed ) ? $changed : (bool) $changed;
+		}
+
+		/**
+		 * Puts someone on the main tiles for everyone in it (`$on`), up to four (a fifth is refused `spotlight_full`), or
+		 * takes them off, or everyone with `$user` null. The room keeps it: a page that joins later sees it too, and
+		 * every page in it hears `spotlight`.
+		 *
+		 * @param int|string|null $user
+		 * @param bool            $on
+		 * @return bool|WP_Error whether it changed anything
+		 */
+		public function spotlight( $user, $on ) {
+			$body = null === $user ? array( 'on' => (bool) $on ) : array( 'user' => (string) $user, 'on' => (bool) $on );
+			$changed = WordPlus_Realtime_Answer::field( $this->realtime->request( 'POST', $this->path . '/spotlight', $body ), 'changed', false );
 
 			return is_wp_error( $changed ) ? $changed : (bool) $changed;
 		}

@@ -1,30 +1,44 @@
 # Calls between two people
 
-A call rings on every page the other person has open, and runs straight between the two browsers once answered:
+A call rings on every page the other person has open, and once answered it always connects, on three paths tried in turn:
 
-1. **Direct:** the two browsers connect to each other, which is the best picture and sound, at no cost.
-2. **Relayed:** when a network allows no direct connection, the media goes through the WordPlus Cloud TURN servers, over UDP or over TLS on port 443.
-3. **A room:** when neither works, the call moves to a room on the WordPlus Cloud media servers, on its own and without hanging up.
+1. **Direct:** the two browsers connect to each other, which is the best picture and sound.
+2. **Our relays:** when a network allows no direct connection, the media goes through the WordPlus Cloud relays (TURN), on the ports of the web, 443 and 80, which networks let through.
+3. **Our media servers:** when even the relays cannot reach, the call moves to a room on the WordPlus Cloud media servers, on its own and without hanging up.
 
-Either side may [add people](#adding-people) once it is connected, and it goes on as a group call. On every path the media is encrypted end to end: in a room too, with a key only your site gives out.
+None of the three takes credits. Either side may [add people](#adding-people) once it is connected, and it goes on as a group call. On every path the media is encrypted end to end: on our media servers too, with a key only your site gives out. How a call starts, connects and ends, step by step: [how calls and streams work](https://docs.wordplus.cloud/use-cases/how-it-works/#calls-between-two-people).
 
-The [call screen](call-screen.md) does all of this with two HTML elements. This page is for building your own interface.
+The [call screen](call-screen.md) does all of this with two HTML elements, and shows a call in the page ([`<call-spot>`](call-screen.md#call-spot)) or in its chat ([a call in a chat](events.md#its-call)). This page is for building your own interface. Whole examples: [support calls](https://docs.wordplus.cloud/use-cases/support-calls/), a button that rings the agent, and [consultations](https://docs.wordplus.cloud/use-cases/consultations/), a booked video visit.
 
 ## Who may call whom
 
-Your plugin owns the calls it names, by pattern, and decides each time someone places or answers one:
+A call for each customer, named after them: `support:42` for customer 42, who calls the support agent of the shop on it.
+
+Your plugin decides who may call whom. A page that places or answers a call asks your site first, and a rule answers: a function your plugin declares once for every call whose name fits `support:{customer}`. Both sides ask, the caller as it places the call and the callee as it answers. This rule says yes when:
+
+1. **The agent** is on the call with the customer it names.
+2. **The customer** it names is on it with the agent.
+3. **Anyone else** is refused.
 
 ```php
 add_action( 'plugins_loaded', function () {
-	// support:{customer}: a customer calls the agent on their own call, and the agent answers it.
+	// The support calls of the customers, such as support:42.
 	wordplus_realtime()->calls( 'support:{customer}', function ( $user_id, $with, array $p ) {
-		$agent = my_support_agent_id();
+		$agent    = my_support_agent_id();
+		$customer = (int) $p['customer'];
 
+		// 1. The agent, with the customer of the name.
 		if ( $user_id === $agent ) {
-			return (int) $p['customer'] === $with;
+			return $with === $customer;
 		}
 
-		return $with === $agent && (int) $p['customer'] === $user_id;
+		// 2. The customer of the name, with the agent.
+		if ( $user_id === $customer ) {
+			return $with === $agent;
+		}
+
+		// 3. Anyone else.
+		return false;
 	} );
 } );
 ```
@@ -34,8 +48,33 @@ add_action( 'plugins_loaded', function () {
 - **`$p`** holds the pattern parts, and the fourth argument is the call name, such as `support:42`, which your plugin chooses. Names follow the room rules: up to 200 of `A-Z a-z 0-9 _ - = @ , . ; :`.
 - **The answer** is `false`, `true`, or an array whose `info` is what the other side sees of `$user_id`. By default that is their display name and picture: `array( 'name' => …, 'avatar' => … )`.
 - **Both sides ask.** The page of the caller asks when placing the call, and that of the callee when answering, so your rule decides for both.
-- **The fifth argument says which side asks:** `$side['role']` is `caller` or `callee`. A rule that says yes to every callee and checks only callers lets people answer calls they may not place, such as members who call and visitors who answer: `function ( $user_id, $with, array $p, $call, array $side ) { return 'callee' === $side['role'] || my_is_member( $user_id ); }`.
+- **The fifth argument says which side asks:** `$side['role']` is `caller` or `callee`. A rule that checks callers alone lets people answer calls they may not place, such as members who call and visitors who answer (below).
 - **The rule with the most characters of its own wins,** as for rooms. Group calls have rules of their own ([group calls](group-calls.md)).
+
+A call for members, named after its two people, `members:34:42`, where only members call and anyone they call may answer. This rule says yes when:
+
+1. **The two people are the two in the name.**
+2. **The one answering**, whom the call rang, needs nothing more.
+3. **The one calling** is a member.
+
+```php
+// The calls of the members, such as members:34:42.
+wordplus_realtime()->calls( 'members:{a}:{b}', function ( $user_id, $with, array $p, $call, array $side ) {
+	// 1. The two people are the two in the name.
+	$named = array( (int) $p['a'], (int) $p['b'] );
+	if ( ! in_array( $user_id, $named, true ) || ! in_array( $with, $named, true ) ) {
+		return false;
+	}
+
+	// 2. The one answering.
+	if ( 'callee' === $side['role'] ) {
+		return true;
+	}
+
+	// 3. The one calling, a member.
+	return my_is_member( $user_id );
+} );
+```
 
 The site needs a plan that includes calls. Without it a call ends at once, and a page line is refused with `not_included`.
 
@@ -105,8 +144,20 @@ await incoming.decline();               // the caller hears `rejected`, and with
 
 - **A call rings on every page of the person** at once, on every device. It stops everywhere as soon as they answer or decline on one, with `over`.
 - **A page opened while a call rings** rings too.
-- **`calls.incoming()`** lists the calls ringing now.
+- **`calls.incoming()`** answers the calls ringing now, a list of `Incoming`.
 - **A page that should not ring** passes `ring: false` in its settings, or calls `calls.stopRinging()`.
+
+## Every call on the page
+
+`calls` tells the page of each call it is in, those the call screen places and answers too, so your plugin can keep rules of its own on them, such as how long a call may last:
+
+```js
+calls.on( 'call', ( call ) => setTimeout( () => call.end(), 10 * 60 * 1000 ) );        // a call started or answered here
+calls.on( 'group', ( group ) => setTimeout( () => group.leave(), 15 * 60 * 1000 ) );   // a group call joined here, or a call of this page that became one
+calls.on( 'error', ( e ) => console.warn( e.code ) );                                  // the line of the page refused, or a group call that did not connect
+```
+
+Before offering call buttons, a page may ask whether its user may call each person, as your rule answers for a caller: `await calls.may( [ { call: 'support:42', to: 34 } ] )` answers `[ true ]`, in the order asked, with `null` where your site gave no answer. Placing the call still asks the rule. The `<online-list>` of the call screen asks it before drawing its buttons.
 
 ![The browser of Ben calling Ann, and the page of Ann with the ring: Ben is calling you (video), with Decline and Accept](https://docs.wordplus.cloud/img/wordpress/calls-ringing.webp)
 
@@ -144,7 +195,7 @@ let invite;
 try {
 	invite = await call.add( 43 );   // rings user 43 into it
 } catch ( e ) {
-	console.warn( e.code );   // forbidden: your rule said no, not_connected, already_in, ringing, full …
+	console.warn( e.code );   // forbidden: your rule said no. The others are in errors.md
 }
 
 invite.on( 'state', ( state ) => showRing( invite.to, state ) );   // answered, rejected, busy, no_answer or cancelled
@@ -182,7 +233,7 @@ invite.cancel();                                                    // calls it 
 
 - **Your site decides** every call: the server takes only tokens your site signed, for the people and the call it named, with a key derived from its secret.
 - **The negotiation of the two browsers is sealed** with a key your site derives from its own WordPress salt, which WordPlus Cloud never sees. The servers relay and store it encrypted, so they cannot read the call addresses or codecs.
-- **The media** is encrypted end to end by WebRTC on a direct or relayed path. In a room, every frame is encrypted in the browser before it leaves, with a key your site derives from its own master key and gives only to the people in the call. The media servers forward what they cannot read.
+- **The media** is encrypted end to end by WebRTC directly and through our relays. On our media servers, every frame is encrypted in the browser before it leaves, with a key your site derives from its own master key and gives only to the people in the call. The media servers forward what they cannot read.
 
 ## Visitors
 
@@ -202,4 +253,5 @@ add_filter( 'wordplus_realtime_visitor_id', function ( $id ) {
 - **Answering:** the callee page asks for its own (`{ call, id, role: 'callee', from, type }`) and joins. The server lets in only the person the caller rang, for the call it rang about.
 - **Adding:** the page asks the site for a token for the ring (`{ call, id, role: 'caller', to, type, group, pair, member }`, `group` being the call id). The server makes the call a group call the first time, tells both pages to take their places in its room, and rings the lines of the person. Their answer is a token for that ring (`role: 'callee'`, with `group`, `pair` and `ring`).
 - **Who is in a call** is for the site to say, with proofs made with its master key, which WordPlus Cloud never sees. Every grant for a call names its two people (`pair`) and carries the user proof of being in it (`member`). Ringing someone in needs that proof, and gives the proof the person was rung (`ring`), which the server hands them with the ring and their answer needs. The server carries the proofs and cannot make one, so the tokens of a call and the key of its rooms go only to its two people and those they, or anyone they rang in, rang in.
-- **The engine** is the one-to-one call engine Better Messages runs: it picks the best video codec both sides handle in hardware, restarts ICE on a network change, tries TURN twice before the room, and keeps the call through a reconnect of up to 45 seconds.
+- **The engine** is the one-to-one call engine Better Messages runs: it picks the best video codec both sides handle in hardware, restarts ICE on a network change, tries our relays twice before our media servers, and keeps the call through a reconnect of up to 45 seconds.
+- **The same for every stack:** [how calls and streams work](https://docs.wordplus.cloud/use-cases/how-it-works/) follows a call, a group call and a live stream from start to end, with the WordPress code beside the others.

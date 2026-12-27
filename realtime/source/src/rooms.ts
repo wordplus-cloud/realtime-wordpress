@@ -15,8 +15,9 @@
  *   plugin and every tab of the browser rides one socket, each tab under a name of its own (`tab`).
  * - **Tokens, signed by the app's server:** every room needs one, which its auth route signs with the room's options
  *   (presence, count, history, which events browsers may send). Rooms joined in the same moment are asked for in one
- *   request, and the token is kept and renewed before it runs out. A public grant (`grants`) names patterns and no user,
- *   and may come in the page itself.
+ *   request, and the token is kept and renewed before it runs out. A room left keeps its token until it runs out, so
+ *   joining it again (a page that comes back to it) asks nobody; a join the server refused forgets it. A public grant
+ *   (`grants`) names patterns and no user, and may come in the page itself.
  * - **Moves:** a token isn't bound to a socket, so a move's new socket joins every room again with the tokens held
  *   (`ready`), before it takes over, and nobody's browser asks the app's server.
  * - **Nothing lost on a reconnect:** a room that keeps history is joined again from the last event the tab had, and
@@ -27,12 +28,43 @@
  *   any key missing is fetched from the app's server. The realtime server reads none of it, and never hands out a key.
  * - **The app's users:** `users( ids )` reads the directory every plugin on a site shares, names, avatars and profile
  *   links sealed with the day's key, which this socket may read once the app vouched for its user (`identify`).
+ * - **On another website** (`embedded`, for a chat outside WordPress): a page whose origin the site lists in
+ *   WordPlus Cloud, which the realtime server takes by its Origin alone. Its connection is in the page and moves to a
+ *   node as the site's own pages do, unless the website's CSP blocks the nodes (embedded.ts), its requests go to the site's absolute routes without cookies
+ *   (site.ts), and a refusal of the page itself (`wrong_origin`, also met after the realtime server let it go) is
+ *   final: `unavailable` says so once, and the plugin goes on over its own REST routes.
  */
+import { Activity } from './activity.js';
 import { type AttachOptions, Channel, Listeners, type Listener, type PendingSocket, type TimedEmitter } from './channel.js';
-import { Keyring, labelOf, keyring as pageKeyring } from './keys.js';
+import { embeddedConnector } from './embedded.js';
+import { RealtimeError, type RealtimeErrorCode, type RealtimeErrorEvent } from './errors.js';
+import { Keyring, labelOf, keyring as pageKeyring, utf8Decode, type KeyResolver } from './keys.js';
 import { realtime, type RealtimeOptions } from './registry.js';
+import { siteRequest, type SiteRoute } from './site.js';
+import type { VisitorSource } from './visitor.js';
+
+export { RealtimeError, type RealtimeErrorCode, type RealtimeErrorEvent };
 
 export const ROOMS_NAMESPACE = '/channels';
+
+/**
+ * The refusals of a page on another website that no retry mends: its origin isn't one the site lists live (removed,
+ * paused, or waiting for a site of the licence), or the site has no realtime at all. The page goes on without the
+ * realtime server (`unavailable`).
+ */
+export const EMBEDDED_FINAL = ['wrong_origin', 'not_licensed', 'not_included'];
+
+/**
+ * The refusals of a page on another website that a later try may pass: a node starting, or the site over its
+ * connections. Nobody else asks again for such a page, so it does, as after the realtime server let it go.
+ */
+const EMBEDDED_AGAIN = ['try_later', 'over_capacity'];
+
+/** How long a page on another website waits to connect again, by how many times it has in a row. */
+export const EMBEDDED_RETRY_MS = [1000, 2000, 4000, 8000, 15000, 30000];
+
+/** A connection up this long counts as one that worked: the next retry waits the first wait again. */
+const EMBEDDED_STEADY_MS = 60000;
 
 /** How long a request on the socket waits for its answer. A move waits 10 s for every namespace. */
 const ANSWER_MS = 8000;
@@ -48,9 +80,10 @@ const FRESH_S = 60;
  */
 const RENEW_AFTER_MS = 1100;
 
-export interface Member {
+/** Someone in a presence room: `Info` is what your rule's `info` or the user's profile gives them, when you name it. */
+export interface Member<Info = unknown> {
     id: string;
-    info: unknown;
+    info: Info;
 }
 
 /** What the app's auth route answers: one token for the rooms it allows, and why it refused the others. */
@@ -80,6 +113,8 @@ export interface Identity {
 export interface KeysOptions {
     endpoint?: string;
     headers?: Record<string, string>;
+    /** Where a fresh REST nonce is had (site.ts). */
+    nonce?: string;
     entries?: string[];
     identity?: Identity;
 }
@@ -105,8 +140,8 @@ export interface EventMeta {
 export interface RoomsOptions extends RealtimeOptions {
     /** The site's or app's key, which its rooms belong to. */
     site: string;
-    /** The app's route that signs rooms, and the headers it needs, such as WordPress's REST nonce. */
-    auth?: { endpoint: string; headers?: Record<string, string> };
+    /** The app's route that signs rooms, and the headers it needs, such as WordPress's REST nonce (and where a fresh one is had). */
+    auth?: SiteRoute;
     /** Or a function that signs them, in the route's place. */
     authorize?: (rooms: string[]) => Promise<Grant>;
     /** Public grants the page carries (the server package's `config()['grants']`). */
@@ -124,14 +159,27 @@ export interface RoomsOptions extends RealtimeOptions {
      * one connection, which Better Messages' messenger also rides on WordPress.
      */
     perUser?: boolean;
-}
-
-/** An error the realtime server or the app's server answered, by its code (`forbidden`, `rate_limited`, `too_large` …). */
-export class RealtimeError extends Error {
-    constructor(readonly code: string) {
-        super(code);
-        this.name = 'RealtimeError';
-    }
+    /**
+     * The page is on another website than the site's own, one whose origin the site lists in WordPlus Cloud (Live
+     * Support's chat on a website outside WordPress):
+     * - the connection is in the page, never the site's SharedWorker, which another origin cannot start, and goes to a
+     *   node directly as the site's own pages do, so a website with a CSP names `wss://ws.wordplus.cloud` and the nodes,
+     *   `wss://*.wordplus.cloud`; a CSP that blocks the nodes keeps it on the realtime server's own name (embedded.ts);
+     * - the auth, keys and calls routes are asked at their absolute address alone, the site's REST base, without
+     *   cookies, carrying the visitor (`visitor`), and a relative one is never asked (site.ts);
+     * - the realtime server refusing the page (EMBEDDED_FINAL: `wrong_origin`, also when the page connects again after
+     *   the server let it go, as when the site took the website off) ends its rooms: `unavailable` ({ code }) fires
+     *   once, every room fails with the code, and nothing is tried again, so the plugin goes on over its own REST routes.
+     *   A refusal a later try may pass (`try_later`, `over_capacity`), and the server letting the page go, connect again
+     *   after 1, 2, 4, 8, 15 and then every 30 seconds.
+     */
+    embedded?: boolean;
+    /**
+     * The visitor's token for the site's routes (X-WordPlus-Visitor), or a function that answers it at each request,
+     * which stands over the page's shared one (`window.wordplusVisitor`, localStorage). On another website the page's are
+     * that website's, so a plugin gives its own there.
+     */
+    visitor?: VisitorSource;
 }
 
 const nowS = () => Math.floor(Date.now() / 1000);
@@ -142,7 +190,17 @@ export function rooms(options: RoomsOptions): Rooms {
 }
 
 /** The events of `Rooms` itself: the connection's, and whatever the app's server sends the user. */
-export type RoomsEvent = 'connected' | 'disconnected' | 'error' | 'moved' | 'signed_out' | (string & {});
+export type RoomsEvent = 'connected' | 'disconnected' | 'error' | 'moved' | 'signed_out' | 'unavailable' | (string & {});
+
+/** What the connection's own events give their listeners. */
+export interface ConnectionEvents {
+    connected: [];
+    disconnected: [reason: string];
+    moved: [];
+    signed_out: [];
+    error: [error: RealtimeErrorEvent];
+    unavailable: [error: { code: RealtimeErrorCode }];
+}
 
 /** What a page answers the app's server's ask with (`answer()`): the reply, or a promise of it. */
 export type Answerer = (data: unknown, meta: { at: number }) => unknown;
@@ -153,8 +211,14 @@ export class Rooms {
     readonly site: string;
     /** Who is online across the app, for a page whose user the app vouched for. */
     readonly online: Online;
+    /**
+     * Whether the page is used, for the user to show as Away once none of their pages and apps is: off until a product
+     * gives it a time, `rt.activity.set( { after: 10 * 60000 } )`. Every page of the site with these rooms needs it on:
+     * one that says nothing keeps its user online.
+     */
+    readonly activity: Activity;
     private readonly socket: Channel;
-    private readonly held = new Map<string, Room>();
+    private readonly held = new Map<string, Room<any, any>>();
     private readonly tokens = new Map<string, { token: string; exp: number }>();
     private readonly listeners = new Listeners();
     /** The rooms to ask the app's server for together, until the request leaves. */
@@ -180,18 +244,29 @@ export class Rooms {
     /** Events waiting for a key, delivered in the order they came. */
     private queue: Promise<void> = Promise.resolve();
     private waiting = 0;
+    /** Gives the keyring back as this connection closes (keys.ts, lend()). */
+    private readonly releaseKeys: () => void;
+    /** On another website (`embedded`): why the realtime server will not take the page, once it said so for good. */
+    private ended: string | null = null;
+    /** On another website: the next try to connect, how many came in a row, and since when the socket is up. */
+    private retry: ReturnType<typeof setTimeout> | null = null;
+    private retries = 0;
+    private upSince = 0;
 
     constructor(private readonly options: RoomsOptions) {
         this.site = options.site;
         this.keyring = options.keyring ?? pageKeyring();
         this.keyring.add(options.keys?.entries ?? [], 'page');
         this.identity = options.keys?.identity?.token ? options.keys.identity : null;
-        // A plugin that asks the site for keys its own way (the Better Messages worker) has set how already.
-        if (options.keys?.endpoint && !this.keyring.hasResolver()) this.keyring.setResolver((labels) => this.askKeys(labels));
+        // Asks for keys with this connection's own credentials while it is open. A plugin that asks the site its own way
+        // (the Better Messages worker) sets how itself, and is asked first.
+        this.releaseKeys = holdKeyring(this.keyring, options.keys?.endpoint ? (labels) => this.askKeys(labels) : null);
         this.scheduleIdentity();
         this.online = new Online(this);
 
-        const attach = options.attach ?? ((o: AttachOptions) => realtime({ ...options, user: options.perUser ? this.user : options.user ?? null }).attach(o));
+        const attach = options.attach ?? (options.embedded
+            ? (o: AttachOptions) => embeddedConnector().attach({ server: options.server, path: options.path }, o)
+            : (o: AttachOptions) => realtime({ ...options, user: options.perUser ? this.user : options.user ?? null }).attach(o));
         this.socket = attach({
             namespace: ROOMS_NAMESPACE,
             auth: () => ({ site: this.site, rt: 3 }),
@@ -201,23 +276,38 @@ export class Rooms {
         });
         // What the server drops when this tab goes while the browser's others stay.
         this.socket.farewell('bye', { tab: this.tab });
+        this.activity = new Activity((mark) => this.socket.activity(mark));
 
         this.socket.on('connect', () => {
+            this.upSince = Date.now();
             this.listeners.fire('connected', [], false);
             void this.joinAll();
         });
         this.socket.on('disconnect', (reason: string) => {
             for (const room of this.held.values()) room.lost();
             this.listeners.fire('disconnected', [reason], false);
+            // Let go by the realtime server (a website taken off the site's list): its next handshake says why.
+            if (this.options.embedded && reason === 'io server disconnect') this.connectAgain();
         });
-        this.socket.on('connect_error', (error: Error) => this.listeners.fire('error', [{ code: error.message }], false));
+        this.socket.on('connect_error', (error: Error) => {
+            this.listeners.fire('error', [{ code: error.message }], false);
+            if (!this.options.embedded || this.socket.active) return;
+            if (EMBEDDED_FINAL.includes(error.message)) this.end(error.message);
+            else if (EMBEDDED_AGAIN.includes(error.message)) this.connectAgain();
+        });
         this.socket.on('e', (e: any) => this.deliver(e, false));
         this.socket.on('join', (m: any) => {
-            if (!m || m.x === this.tab) return;
+            // The browser's tabs share the socket: a join in a room another tab holds reaches this one too, which must not
+            // ask the site for that room's key.
+            if (!m || m.x === this.tab || !this.held.has(m.room)) return;
             this.inOrder([m.info], () => this.held.get(m.room)?.memberJoined(String(m.id), this.openInfo(m.info)));
         });
         this.socket.on('leave', (m: any) => this.inOrder([], () => this.held.get(m?.room)?.memberLeft(String(m?.id))));
         this.socket.on('count', (c: any) => this.held.get(c?.room)?.counted(Number(c?.n) || 0));
+        this.socket.on('view', (v: any) => {
+            if (!v || typeof v.of !== 'string') return;
+            for (const room of this.held.values()) room.view.heard(v.of, String(v.id), v.on === true);
+        });
         this.socket.on('kicked', (k: any) => {
             if (k?.tab !== this.tab) return;
             const room = this.held.get(k.room);
@@ -254,8 +344,28 @@ export class Rooms {
         this.socket.on('online_count', (c: any) => this.online.counted(Number(c?.n) || 0));
     }
 
+    /**
+     * Another plugin's grants and keys for the page's rooms (page() with its own settings, after the first): its rooms
+     * then join on its grant, without asking the site.
+     */
+    carry(more: Pick<RoomsOptions, 'grants' | 'keys'>): void {
+        if (more === this.options) return;
+        const known = new Set((this.options.grants ?? []).map((g) => g.token));
+        const added = (more.grants ?? []).filter((g) => g?.token && !known.has(g.token));
+        if (added.length) this.options.grants = [...(this.options.grants ?? []), ...added];
+        this.keyring.add(more.keys?.entries ?? [], 'page');
+    }
+
     get connected(): boolean {
         return this.socket.connected;
+    }
+
+    /**
+     * On another website (`embedded`): why the realtime server will not take this page (EMBEDDED_FINAL), once it said
+     * so, or null while it may. `unavailable` fired then.
+     */
+    get unavailable(): string | null {
+        return this.ended;
     }
 
     /** The user the app vouched for on this page, or null. */
@@ -270,11 +380,15 @@ export class Rooms {
      * as `not_included`), `moved`: the connection moved to another node without a drop, and `signed_out`: the app's
      * server disconnected the user, whose identity and rooms the page asks it for again.
      */
+    on<K extends keyof ConnectionEvents>(event: K, fn: (...args: ConnectionEvents[K]) => void): this;
+    on<T = any>(event: RoomsEvent, fn: (data: T, meta: { at?: number }) => void): this;
     on(event: RoomsEvent, fn: Listener): this {
         this.listeners.on(event, fn);
         return this;
     }
 
+    once<K extends keyof ConnectionEvents>(event: K, fn: (...args: ConnectionEvents[K]) => void): this;
+    once<T = any>(event: RoomsEvent, fn: (data: T, meta: { at?: number }) => void): this;
     once(event: RoomsEvent, fn: Listener): this {
         this.listeners.on(event, fn, true);
         return this;
@@ -340,27 +454,38 @@ export class Rooms {
         return users;
     }
 
-    /** A room of the app, joined: the same one again for the same name. */
-    join(name: string): Room {
-        let room = this.held.get(name);
+    /**
+     * A room of the app, joined: the same one again for the same name. `Events` says what its events carry and `Info`
+     * what its members bring, for your own checking and nothing else: `rt.join<{ message: { text: string } }>( 'chat:1' )`.
+     */
+    join<Events extends RoomEvents = RoomEvents, Info = unknown>(name: string): Room<Events, Info> {
+        let room: Room<Events, Info> | undefined = this.held.get(name);
         if (room) return room;
-        room = new Room(this, name);
+        room = new Room<Events, Info>(this, name);
+        // A page the realtime server will not take: the room fails with why, once its listeners are on.
+        if (this.ended) {
+            const code = this.ended;
+            const failing = room;
+            queueMicrotask(() => failing.failed(code));
+            return room;
+        }
         this.held.set(name, room);
+        // Joined again on the token it kept when it was left: renewed with the others' from now.
+        if (this.tokens.has(name)) this.scheduleRenewal();
         if (this.socket.connected) this.joinSoon(room);
         return room;
     }
 
     /** A room this tab joined, or undefined. */
-    room(name: string): Room | undefined {
+    room<Events extends RoomEvents = RoomEvents, Info = unknown>(name: string): Room<Events, Info> | undefined {
         return this.held.get(name);
     }
 
-    /** Leaves a room: the browser's other tabs keep theirs. */
+    /** Leaves a room: the browser's other tabs keep theirs. Its token stays until it runs out, for a join again. */
     leave(name: string): void {
         const room = this.held.get(name);
         if (!room) return;
         this.held.delete(name);
-        this.tokens.delete(name);
         room.ended();
         if (this.socket.connected) this.leaveSoon(name);
     }
@@ -371,16 +496,56 @@ export class Rooms {
         this.closed = true;
         if (this.renewal) clearTimeout(this.renewal);
         if (this.identityRenewal) clearTimeout(this.identityRenewal);
+        if (this.retry) clearTimeout(this.retry);
+        this.retry = null;
         for (const room of this.held.values()) room.ended();
         this.held.clear();
+        this.activity.stop();
         this.socket.close();
+        this.releaseKeys();
+    }
+
+    /**
+     * On another website: connects again after a wait that grows with each try in a row (EMBEDDED_RETRY_MS), the first
+     * wait again once a connection stayed up a minute. Nobody else asks again for a page the server let go or put off.
+     */
+    private connectAgain(): void {
+        if (this.closed || this.ended || this.retry) return;
+        if (this.upSince && Date.now() - this.upSince >= EMBEDDED_STEADY_MS) this.retries = 0;
+        this.upSince = 0;
+        const wait = EMBEDDED_RETRY_MS[Math.min(this.retries, EMBEDDED_RETRY_MS.length - 1)];
+        this.retries++;
+        this.retry = setTimeout(() => {
+            this.retry = null;
+            if (!this.closed && !this.ended && !this.socket.connected) this.socket.connect();
+        }, wait);
+    }
+
+    /**
+     * On another website: the realtime server will not take the page (EMBEDDED_FINAL). Its rooms fail with the code, the
+     * connection is let go and nothing is tried again; `unavailable` tells the plugin, which goes on over its REST routes.
+     */
+    private end(code: string): void {
+        if (this.closed || this.ended) return;
+        this.ended = code;
+        if (this.renewal) clearTimeout(this.renewal);
+        if (this.retry) clearTimeout(this.retry);
+        this.renewal = null;
+        this.retry = null;
+        const rooms = [...this.held.values()];
+        this.held.clear();
+        this.tokens.clear();
+        this.activity.stop();
+        this.socket.close();
+        for (const room of rooms) room.failed(code);
+        this.listeners.fire('unavailable', [{ code }], false);
     }
 
     /**
      * @internal Room.emit(): sealed with the room's newest key held, which those in it hold, binary parts carried in
      * it; as it is in a room the app gave no key for. Answers the cloud's ack, or null when none was asked.
      */
-    async send(room: Room, event: string, data: unknown, mode: { ack: boolean; volatile?: boolean; timeout?: number }): Promise<{ id: string; at: number } | null> {
+    async send(room: Room<any, any>, event: string, data: unknown, mode: { ack: boolean; volatile?: boolean; timeout?: number }): Promise<{ id: string; at: number } | null> {
         if (room.state === 'failed' || room.state === 'left') throw new RealtimeError(room.error ?? 'left');
         const label = this.keyring.newest('ch:' + room.name + ':');
         const sent = label ? (this.keyring.sealJson(packBinary(data), label) ?? data) : data;
@@ -388,11 +553,11 @@ export class Rooms {
 
         if (!mode.ack) {
             if (mode.volatile) {
-                if (room.state === 'joined' && this.socket.connected) this.socket.emit('emit', payload);
+                if (room.state === 'joined' && this.socket.connected) this.sendPlain(room, event, payload);
                 return null;
             }
             await room.ready;
-            this.socket.emit('emit', payload);
+            this.sendPlain(room, event, payload);
             return null;
         }
 
@@ -403,27 +568,43 @@ export class Rooms {
         return { id: reply.id, at: reply.at };
     }
 
+    /**
+     * An emit nothing waits for. The server answers only when asked, so with no answer a page never learns its rule left
+     * an event out: the first of each event in a room asks, and a refusal is said once (Room.refused()). The rest go
+     * without an answer, as they always went.
+     */
+    private sendPlain(room: Room<any, any>, event: string, payload: Record<string, unknown>): void {
+        if (!room.firstOf(event)) {
+            this.socket.emit('emit', payload);
+            return;
+        }
+        void this.ask(this.socket, 'emit', payload).then((reply) => {
+            // No answer in time says nothing of the rule: a connection that dropped is told by `disconnected`.
+            if (reply?.error && reply.error !== 'timeout') room.refused(event, reply.error);
+        });
+    }
+
     /** @internal Room.history(): a page of the room's history, opened, oldest first. */
-    async history(room: Room, ask: { before?: string; after?: string; limit?: number }): Promise<{ events: Array<{ event: string; data: unknown } & EventMeta>; more: boolean }> {
+    async history<Events extends RoomEvents>(room: Room<Events, any>, ask: { before?: string; after?: string; limit?: number }): Promise<{ events: Array<HistoryEvent<Events>>; more: boolean }> {
         await room.ready;
         const reply = await this.ask(this.socket, 'history', { tab: this.tab, room: room.name, ...ask });
         if (!reply?.ok) throw new RealtimeError(reply?.error ?? 'server');
         const events = Array.isArray(reply.events) ? reply.events : [];
         await this.keyring.ensure(this.keyring.missing(events.map((e: any) => e?.data)));
         return {
-            events: events.map((e: any) => ({ event: e.event, data: this.openData(e.data) ?? null, id: e.id, at: e.at, ...(e.from !== undefined ? { from: String(e.from) } : {}) })),
+            events: events.map((e: any) => ({ event: e.event, data: this.openData(e.data) ?? null, id: e.id, at: e.at, ...(e.from !== undefined ? { from: String(e.from) } : {}) })) as Array<HistoryEvent<Events>>,
             more: !!reply.more,
         };
     }
 
     /** @internal Room.members(): a page of a presence room's members, opened. */
-    async membersPage(room: Room, cursor = '0', limit?: number): Promise<{ list: Member[]; next: string }> {
+    async membersPage<Info>(room: Room<any, Info>, cursor = '0', limit?: number): Promise<{ list: Array<Member<Info>>; next: string }> {
         await room.ready;
         const reply = await this.ask(this.socket, 'members', { tab: this.tab, room: room.name, cursor, ...(limit ? { limit } : {}) });
         if (!reply?.ok) throw new RealtimeError(reply?.error ?? 'server');
         const list = Array.isArray(reply.list) ? reply.list : [];
         await this.keyring.ensure(this.keyring.missing(list.map((m: any) => m?.info)));
-        return { list: list.map((m: any) => ({ id: String(m.id), info: this.openInfo(m.info) })), next: String(reply.next ?? '0') };
+        return { list: list.map((m: any) => ({ id: String(m.id), info: this.openInfo(m.info) as Info })), next: String(reply.next ?? '0') };
     }
 
     /** @internal Online: a request on the socket, needing the page's user. */
@@ -503,12 +684,7 @@ export class Rooms {
         if (!keys?.endpoint) return;
         let answer: { keys?: unknown; identity?: Identity } | null = null;
         try {
-            const res = await fetch(keys.endpoint, {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json', ...keys.headers },
-                body: JSON.stringify({ labels }),
-            });
+            const res = await siteRequest(this.options, { endpoint: keys.endpoint, headers: keys.headers, nonce: keys.nonce }, { labels });
             if (res.ok) answer = await res.json();
         } catch {
             return;
@@ -580,7 +756,7 @@ export class Rooms {
     }
 
     /** A room joined with the others joined in the same moment. */
-    private joinSoon(room: Room): void {
+    private joinSoon(room: Room<any, any>): void {
         if (!this.joining) {
             const joining = new Set<Room>();
             this.joining = joining;
@@ -626,6 +802,7 @@ export class Rooms {
             return;
         }
 
+        for (const room of going) room.view.pause();
         const reply = await this.ask(via ?? this.socket, 'join', { tab: this.tab, tokens: sent, rooms: asked });
         if (reply?.error === 'bad_request' && !reply.rooms) {
             this.many = false;
@@ -667,6 +844,8 @@ export class Rooms {
         }
 
         const since = room.lastId;
+        // A move's join comes while the room is joined: what the server says until its answer waits for it too.
+        room.view.pause();
         const reply = await this.ask(via ?? this.socket, 'join', { tab: this.tab, room: room.name, token, ...(since ? { since } : {}) });
         await this.joined(room, reply, via, retry);
     }
@@ -680,6 +859,7 @@ export class Rooms {
             const missed: any[] = Array.isArray(reply.missed) ? reply.missed : [];
             this.inOrder([members?.list, ...missed.map((e) => e?.data)], () => {
                 if (this.held.get(room.name) !== room) return;
+                room.view.reset(reply.view);
                 room.joined(
                     members ? { count: members.count, list: (members.list ?? []).map((m) => ({ id: String(m.id), info: this.openInfo(m.info) })) } : undefined,
                     typeof reply.count === 'number' ? reply.count : undefined,
@@ -690,7 +870,11 @@ export class Rooms {
         } else if (reply?.error === 'expired' && retry) {
             this.tokens.delete(room.name);
             await this.joinOne(room, via, false);
-        } else room.failed(reply?.error ?? 'server');
+        } else {
+            // Refused: a join again asks the app's server, which decides. A join that got no answer keeps it.
+            if (reply?.error !== 'timeout') this.tokens.delete(room.name);
+            room.failed(reply?.error ?? 'server');
+        }
     }
 
     private ask(via: { timeout(ms: number): TimedEmitter }, event: string, payload: Record<string, unknown>, ms = ANSWER_MS): Promise<any> {
@@ -744,12 +928,7 @@ export class Rooms {
     private async viaRoute(names: string[]): Promise<Grant> {
         const auth = this.options.auth;
         if (!auth) return { denied: Object.fromEntries(names.map((n) => [n, 'no_auth'])) };
-        const res = await fetch(auth.endpoint, {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json', ...auth.headers },
-            body: JSON.stringify({ rooms: names }),
-        });
+        const res = await siteRequest(this.options, auth, { rooms: names });
         if (!res.ok) throw new Error('auth ' + res.status);
         return (await res.json()) as Grant;
     }
@@ -760,6 +939,8 @@ export class Rooms {
         this.renewal = null;
         if (this.closed) return;
 
+        // Tokens of rooms left that have run out are of no more use.
+        for (const [name, t] of this.tokens) if (!this.held.has(name) && t.exp - nowS() <= FRESH_S) this.tokens.delete(name);
         const held = [...this.tokens.entries()].filter(([name]) => this.held.has(name));
         if (held.length === 0) return;
         const first = Math.min(...held.map(([, t]) => t.exp));
@@ -792,21 +973,51 @@ export class Rooms {
 
 export type RoomState = 'joining' | 'joined' | 'failed' | 'left';
 
-/** An emitter for a room with one setting: `room.volatile`, `room.timeout( ms )`. */
-export interface RoomEmitter {
-    emit(event: string, data?: unknown): void;
-    emitWithAck(event: string, data?: unknown): Promise<{ id: string; at: number }>;
+/** What a room's events carry, by name: any event and any data, until you say which (`rt.join<Events>()`). */
+export type RoomEvents = Record<string, any>;
+
+/** What a room's own events give their listeners. */
+export interface RoomOwnEvents<Info = unknown> {
+    joined: [members: Array<Member<Info>>];
+    join: [member: Member<Info>];
+    leave: [member: { id: string }];
+    count: [count: number];
+    error: [error: RealtimeErrorEvent];
+    kicked: [error: { code: 'kicked' }];
 }
 
+/** An event of the room's history: its name and data as `Events` says, and what comes with every event. */
+export type HistoryEvent<Events extends RoomEvents = RoomEvents> = { [K in keyof Events & string]: { event: K; data: Events[K] } & EventMeta }[keyof Events & string];
+
+/** An emitter for a room with one setting: `room.volatile`, `room.timeout( ms )`. */
+export interface RoomEmitter<Events extends RoomEvents = RoomEvents> {
+    emit<K extends keyof Events & string>(event: K, data?: Events[K]): void;
+    emitWithAck<K extends keyof Events & string>(event: K, data?: Events[K]): Promise<{ id: string; at: number }>;
+}
+
+/** The refusals of an event a room's rule or the server turns away, and what to change. */
+const EMIT_REFUSALS: Record<string, string> = {
+    not_allowed: 'the rule of this room on your server does not list it in `emit`, or answers `readOnly` for this user',
+    forbidden: 'this page is not in the room',
+    bad_event: 'the server takes no event by this name, or the name is a reserved one',
+    too_large: 'it is over 1 MB',
+    rate_limited: 'this connection sends more than 50 events a second',
+};
+
+/** The most events a room asks about (Rooms.sendPlain()): an app's names are few, and a page that makes them up asks no more. */
+const ASKED_MOST = 64;
+
 /** A room this tab joined: its events, what it may send, and for a presence room who is in it. */
-export class Room {
+export class Room<Events extends RoomEvents = RoomEvents, Info = unknown> {
     state: RoomState = 'joining';
     /** Why it failed: `forbidden`, `expired`, `bad_token`, `full`, `kicked`, `auth_failed` … */
-    error: string | null = null;
+    error: RealtimeErrorCode | null = null;
     /** A presence room's members, as many as the server listed and the changes since, by id. */
-    readonly members = new Map<string, unknown>();
+    readonly members = new Map<string, Info>();
     /** How many are in the room, for a room that counts (presence, or its rule's `count`); null for one that doesn't. */
     count: number | null = null;
+    /** Who is in the other room this room's rule gives a view of (`view` in the rule), by id alone. */
+    readonly view = new RoomView();
     /** Resolves once the room is joined; an emit before then waits for it. */
     ready: Promise<void>;
     /** @internal The last kept event this tab had, which a reconnect joins again from. */
@@ -814,6 +1025,7 @@ export class Room {
     private resolveReady!: () => void;
     private rejectReady!: (e: Error) => void;
     private readonly listeners = new Listeners();
+    private readonly asked = new Set<string>();
 
     constructor(private readonly owner: Rooms, readonly name: string) {
         this.ready = this.pendingReady();
@@ -823,11 +1035,15 @@ export class Room {
      * An event of the room, `fn( data, meta )` with meta `{ from, id, at, replayed? }`; or the room's own: `joined`
      * (the members), `join` ({ id, info }), `leave` ({ id }), `count` (n), `error` ({ code }) and `kicked`.
      */
+    on<K extends keyof RoomOwnEvents<Info>>(event: K, fn: (...args: RoomOwnEvents<Info>[K]) => void): this;
+    on<K extends keyof Events & string>(event: K, fn: (data: Events[K], meta: EventMeta) => void): this;
     on(event: string, fn: Listener): this {
         this.listeners.on(event, fn);
         return this;
     }
 
+    once<K extends keyof RoomOwnEvents<Info>>(event: K, fn: (...args: RoomOwnEvents<Info>[K]) => void): this;
+    once<K extends keyof Events & string>(event: K, fn: (data: Events[K], meta: EventMeta) => void): this;
     once(event: string, fn: Listener): this {
         this.listeners.on(event, fn, true);
         return this;
@@ -849,26 +1065,29 @@ export class Room {
         return this;
     }
 
-    /** Sends an event to the room's others, as its rule allows; nothing is waited for. */
-    emit(event: string, data?: unknown): void {
-        void this.owner.send(this, event, data ?? null, { ack: false }).catch(() => {});
+    /**
+     * Sends an event to the room's others, as its rule allows; nothing is waited for. An event the rule or the server
+     * turns away is said once, in the console and as the room's `error` ({ code, event }).
+     */
+    emit<K extends keyof Events & string>(event: K, data?: Events[K]): void {
+        void this.owner.send(this, event, data ?? null, { ack: false }).catch((error) => this.emitFailed(event, error));
     }
 
     /** Sends an event and waits for the cloud to take it (checked, kept, sent): `{ id, at }`, or a RealtimeError. */
-    emitWithAck(event: string, data?: unknown): Promise<{ id: string; at: number }> {
+    emitWithAck<K extends keyof Events & string>(event: K, data?: Events[K]): Promise<{ id: string; at: number }> {
         return this.owner.send(this, event, data ?? null, { ack: true }) as Promise<{ id: string; at: number }>;
     }
 
     /** Sends without waiting and without keeping: dropped rather than queued while off line, as Socket.IO's `volatile`. */
-    get volatile(): RoomEmitter {
+    get volatile(): RoomEmitter<Events> {
         return {
-            emit: (event, data) => void this.owner.send(this, event, data ?? null, { ack: false, volatile: true }).catch(() => {}),
+            emit: (event, data) => void this.owner.send(this, event, data ?? null, { ack: false, volatile: true }).catch((error) => this.emitFailed(event, error)),
             emitWithAck: (event, data) => this.owner.send(this, event, data ?? null, { ack: true, volatile: true }) as Promise<{ id: string; at: number }>,
         };
     }
 
     /** An emitter whose acks wait at most `ms`. */
-    timeout(ms: number): RoomEmitter {
+    timeout(ms: number): RoomEmitter<Events> {
         return {
             emit: (event, data) => this.emit(event, data),
             emitWithAck: (event, data) => this.owner.send(this, event, data ?? null, { ack: true, timeout: ms }) as Promise<{ id: string; at: number }>,
@@ -877,7 +1096,7 @@ export class Room {
 
     /** A page of the room's history, oldest first: the newest `limit` (50), or those before or after an event's id. */
     history(ask: { before?: string; after?: string; limit?: number } = {}) {
-        return this.owner.history(this, ask);
+        return this.owner.history<Events>(this, ask);
     }
 
     /** A page of a presence room's members past the first ones listed, from `cursor` ('0' first); `next` is '0' after the last. */
@@ -889,8 +1108,27 @@ export class Room {
         this.owner.leave(this.name);
     }
 
+    /** @internal Whether this is the first plain emit of the event in the room, which asks for an answer. */
+    firstOf(event: string): boolean {
+        if (this.asked.has(event) || this.asked.size >= ASKED_MOST) return false;
+        this.asked.add(event);
+        return true;
+    }
+
+    /** @internal A plain emit was turned away: said once for each event, as a page sends it again and again. */
+    refused(event: string, code: RealtimeErrorCode): void {
+        console.warn(`wordplus-realtime: room ${this.name} refused the event "${event}" (${code})${EMIT_REFUSALS[code] ? ': ' + EMIT_REFUSALS[code] : ''}.`);
+        this.listeners.fire('error', [{ code, event }], false);
+    }
+
+    /** A plain emit that could not leave. A room left on purpose says nothing: the page knows, and may well say goodbye. */
+    private emitFailed(event: string, error: unknown): void {
+        const code = (error as { code?: RealtimeErrorCode } | null)?.code ?? 'server';
+        if (code !== 'left' && this.firstOf(event)) this.refused(event, code);
+    }
+
     /** @internal */
-    joined(members?: { count?: number; list?: Member[] }, count?: number): void {
+    joined(members?: { count?: number; list?: Array<Member<Info>> }, count?: number): void {
         this.state = 'joined';
         this.error = null;
         if (members) {
@@ -909,6 +1147,7 @@ export class Room {
         // Out of it: nobody in it shows here any more (an SDK review, 2026-10-14: a kicked member still listed its people).
         this.members.clear();
         this.count = null;
+        this.view.reset(undefined);
         this.rejectReady(new RealtimeError(code));
         this.ready = this.pendingReady();
         this.listeners.fire(code === 'kicked' ? 'kicked' : 'error', [{ code }], false);
@@ -918,6 +1157,7 @@ export class Room {
     lost(): void {
         if (this.state !== 'joined') return;
         this.state = 'joining';
+        this.view.pause();
         this.ready = this.pendingReady();
     }
 
@@ -930,7 +1170,7 @@ export class Room {
     /** @internal */
     memberJoined(id: string, info: unknown): void {
         if (!this.members.has(id) && this.count !== null) this.count++;
-        this.members.set(id, info ?? null);
+        this.members.set(id, (info ?? null) as Info);
         this.listeners.fire('join', [{ id, info: info ?? null }], false);
     }
 
@@ -975,11 +1215,70 @@ export class Room {
 }
 
 /**
+ * Who is in another room, as a room's rule lets its holder see it (`view` in the rule on the app's server, `v` in the
+ * token): their ids, and nothing else of that room. `room` is null while the room isn't joined, and after it joined
+ * when the rule gives no view or the server is one before views: ask the app's server then. `change` gets the ids
+ * each time they change, `{ ids, id?, here? }`: the whole list at a join, or one id that came (`here`) or went.
+ */
+export class RoomView {
+    /** The room seen, or null. */
+    room: string | null = null;
+    readonly ids = new Set<string>();
+    private readonly listeners = new Listeners();
+    // What came while the room was joining, applied after the join's list, which it may be newer than.
+    private waiting: Array<[string, string, boolean]> | null = [];
+
+    on(event: 'change', fn: (change: { ids: string[]; id?: string; here?: boolean }) => void): this {
+        this.listeners.on(event, fn as Listener);
+        return this;
+    }
+
+    off(event?: 'change', fn?: (change: { ids: string[]; id?: string; here?: boolean }) => void): this {
+        this.listeners.off(event, fn as Listener | undefined);
+        return this;
+    }
+
+    /** @internal The join's answer: the ids now, then what came meanwhile; none ends the view. */
+    reset(view: unknown): void {
+        const given = view && typeof view === 'object' && typeof (view as any).room === 'string' && Array.isArray((view as any).ids) ? view as { room: string; ids: unknown[] } : null;
+        const waiting = this.waiting ?? [];
+        this.waiting = null;
+        const had = this.room;
+        this.room = given?.room ?? null;
+        this.ids.clear();
+        if (!given) {
+            if (had !== null) this.listeners.fire('change', [{ ids: [] }], false);
+            return;
+        }
+        for (const id of given.ids) this.ids.add(String(id));
+        for (const [of, id, here] of waiting) if (of === given.room) here ? this.ids.add(id) : this.ids.delete(id);
+        this.listeners.fire('change', [{ ids: [...this.ids] }], false);
+    }
+
+    /** @internal The socket dropped: what comes until the next join's answer waits for it. */
+    pause(): void {
+        this.waiting ??= [];
+    }
+
+    /** @internal A member of a room some held room sees came or went. */
+    heard(of: string, id: string, here: boolean): void {
+        if (this.waiting) {
+            if (this.waiting.length < 1000) this.waiting.push([of, id, here]);
+            return;
+        }
+        if (of !== this.room || this.ids.has(id) === here) return;
+        here ? this.ids.add(id) : this.ids.delete(id);
+        this.listeners.fire('change', [{ ids: [...this.ids], id, here }], false);
+    }
+}
+
+/**
  * Who is online across the app, for a page whose user the app vouched for: the users it
- * watches, each with `change` ({ id, online, at? }: offline since `at`), and how many are online, with `count`.
+ * watches, each with `change` ({ id, online, away?, at? }: offline since `at`, and `away: true` for one online with
+ * nobody using their pages, `Rooms.activity`), and how many are online, with `count`.
  */
 export class Online {
-    private readonly states = new Map<string, { online: boolean; at?: number }>();
+    private readonly states = new Map<string, { online: boolean; away?: true; at?: number }>();
     private readonly watching = new Set<string>();
     private readonly listeners = new Listeners();
     private counting = false;
@@ -1007,13 +1306,18 @@ export class Online {
         return this.states.get(String(id))?.online ?? false;
     }
 
+    /** Whether a watched user is online with nobody using their pages. `has` is true for them too. */
+    isAway(id: number | string): boolean {
+        return this.states.get(String(id))?.away ?? false;
+    }
+
     /** When a watched user was last seen, ms; null while online or never seen. */
     lastSeen(id: number | string): number | null {
         const state = this.states.get(String(id));
         return state && !state.online && state.at !== undefined ? state.at : null;
     }
 
-    /** `change` ({ id, online, at? }) for the users watched, `count` (n) once listened to. */
+    /** `change` ({ id, online, away?, at? }) for the users watched, `count` (n) once listened to. */
     on(event: 'change' | 'count', fn: Listener): this {
         this.listeners.on(event, fn);
         if (event === 'count' && !this.counting) {
@@ -1028,10 +1332,10 @@ export class Online {
         return this;
     }
 
-    /** A page of who is online: their ids, and the cursor of the next page ('0' after the last). */
-    async list(page: { cursor?: string; limit?: number } = {}): Promise<{ ids: string[]; next: string }> {
+    /** A page of who is online: their ids, which of them are away, and the cursor of the next page ('0' after the last). */
+    async list(page: { cursor?: string; limit?: number } = {}): Promise<{ ids: string[]; away: string[]; next: string }> {
         const reply = await this.owner.request('online', page);
-        return { ids: (reply.ids ?? []).map(String), next: String(reply.next ?? '0') };
+        return { ids: (reply.ids ?? []).map(String), away: (reply.away ?? []).map(String), next: String(reply.next ?? '0') };
     }
 
     /** @internal Watched again on a new socket, or a move's before it takes over. */
@@ -1043,7 +1347,7 @@ export class Online {
     /** @internal */
     changed(o: any): void {
         if (!o || !this.watching.has(String(o.id))) return;
-        this.set({ id: String(o.id), online: !!o.online, ...(o.at !== undefined ? { at: o.at } : {}) });
+        this.set(o);
     }
 
     /** @internal */
@@ -1060,18 +1364,31 @@ export class Online {
             this.listeners.fire('error', [{ code: (error as RealtimeError).code ?? 'server' }], false);
             return;
         }
-        for (const state of reply?.online ?? []) this.set({ id: String(state.id), online: !!state.online, ...(state.at !== undefined ? { at: state.at } : {}) });
+        for (const state of reply?.online ?? []) this.set(state);
         if (typeof reply?.count === 'number') this.counted(reply.count);
     }
 
-    private set(state: { id: string; online: boolean; at?: number }): void {
-        const before = this.states.get(state.id);
-        this.states.set(state.id, { online: state.online, ...(state.at !== undefined ? { at: state.at } : {}) });
-        if (before?.online !== state.online || before?.at !== state.at) this.listeners.fire('change', [state], false);
+    /** A user's state as the server gives it, whole each time: no `away` with it ends one before. */
+    private set(given: { id: unknown; online?: unknown; away?: unknown; at?: number }): void {
+        const id = String(given.id), online = !!given.online;
+        const state = { online, ...(online && given.away ? { away: true as const } : {}), ...(given.at !== undefined ? { at: given.at } : {}) };
+        const before = this.states.get(id);
+        this.states.set(id, state);
+        if (before?.online !== online || before?.away !== state.away || before?.at !== state.at) this.listeners.fire('change', [{ id, ...state }], false);
     }
 }
 
 const KEPT = /^\d{1,16}-\d{1,20}$/;
+
+/**
+ * Holds the page's keyring while a connection is open, with its way to ask for keys (or none). A keyring an older copy
+ * of this package made has no lend(): that one is asked as before, by the first connection, and keeps its keys.
+ */
+function holdKeyring(keyring: Keyring, ask: KeyResolver | null): () => void {
+    if (typeof (keyring as Partial<Keyring>).lend === 'function') return keyring.lend(ask);
+    if (ask && !keyring.hasResolver()) keyring.setResolver(ask);
+    return () => {};
+}
 
 function compareIds(a: string, b: string): number {
     const [am, an] = a.split('-').map(Number);
@@ -1136,8 +1453,7 @@ function fromBase64(text: string): Uint8Array {
 function payloadOf(token: string): Record<string, unknown> | null {
     try {
         const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-        const text = new TextDecoder().decode(fromBase64(part));
-        return JSON.parse(text);
+        return JSON.parse(utf8Decode(fromBase64(part)));
     } catch {
         return null;
     }

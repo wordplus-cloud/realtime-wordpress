@@ -1,0 +1,82 @@
+{
+  "Form error\u0004A file did not go up, add it again": "Un fichier manque, ajoutez-le de nouveau",
+  "Form error\u0004Add at most %d file": [
+    "Ajoutez au plus %d fichier",
+    "Ajoutez au plus %d fichiers"
+  ],
+  "Form error\u0004Check the address of the website": "Vérifiez le lien du site web",
+  "Form error\u0004Check the address, it does not look like an email": "Vérifiez cette adresse, elle ne ressemble pas à un e-mail",
+  "Form error\u0004Check the number, with its country code if it is not local": "Vérifiez le numéro, avec son indicatif pays au besoin",
+  "Form error\u0004Check the postcode": "Vérifiez le code postal",
+  "Form error\u0004Choose a day": "Choisissez un jour",
+  "Form error\u0004Choose a number on the scale": "Choisissez un nombre sur cette échelle",
+  "Form error\u0004Choose a rating": "Choisissez une note",
+  "Form error\u0004Choose a time": "Choisissez une heure",
+  "Form error\u0004Choose at least %d answer": [
+    "Choisissez au moins %d réponse",
+    "Choisissez au moins %d réponses"
+  ],
+  "Form error\u0004Choose at most %d answer": [
+    "Choisissez au plus %d réponse",
+    "Choisissez au plus %d réponses"
+  ],
+  "Form error\u0004Choose one of the answers": "Choisissez une des réponses",
+  "Form error\u0004Use letters only": "Utilisez uniquement des lettres",
+  "Form error\u0004Use numbers only": "Utilisez uniquement des chiffres",
+  "Form error\u0004Write a number": "Saisissez un nombre",
+  "Form error\u0004Write at least %d character": [
+    "Saisissez au moins %d caractère",
+    "Saisissez au moins %d caractères"
+  ],
+  "Form error\u0004Write at most %d character": [
+    "Saisissez au plus %d caractère",
+    "Saisissez au plus %d caractères"
+  ],
+  "Form error: a box to agree to, not ticked\u0004Agree to send": "Acceptez pour envoyer",
+  "Form error: a choice, none picked\u0004Choose an answer": "Choisissez une réponse",
+  "Form error: a field left empty\u0004Fill this in": "Remplissez ce champ",
+  "Form error: a field of files, none added\u0004Add a file": "Ajoutez un fichier",
+  "Form error: a number over the highest\u0004The highest is %s": "Le maximum est %s",
+  "Form error: a number under the lowest\u0004The lowest is %s": "Le minimum est %s",
+  "Form error: an answer not in the shape asked\u0004Check how this is written": "Vérifiez la forme de cette réponse",
+  "Form error: any other\u0004Check this answer": "Vérifiez cette réponse",
+  "Form errors: a box to agree to, in the summary\u0004Agreement": "Accord",
+  "Form errors: their summary\u0004%d answer needs a look before sending": [
+    "%d réponse est à revoir avant envoi",
+    "%d réponses sont à revoir avant envoi"
+  ],
+  "Form field of a country\u0004Choose a country": "Choisissez un pays",
+  "Form field of a name\u0004First name": "Prénom",
+  "Form field of a name\u0004Last name": "Nom",
+  "Form field of a rating\u0004%1$d star of %2$d": [
+    "%1$d étoile sur %2$d",
+    "%1$d étoiles sur %2$d"
+  ],
+  "Form field of an address\u0004City": "Ville",
+  "Form field of an address\u0004Country": "Pays",
+  "Form field of an address\u0004County": "Comté",
+  "Form field of an address\u0004Postal code": "Code postal",
+  "Form field of an address\u0004Postcode": "Code postal",
+  "Form field of an address\u0004Province": "Province",
+  "Form field of an address\u0004Region": "Région",
+  "Form field of an address\u0004State": "État",
+  "Form field of an address\u0004Street and number": "Rue et numéro",
+  "Form field of an address\u0004ZIP code": "Code postal",
+  "Form field of many answers\u0004Search the answers": "Rechercher parmi les réponses",
+  "Form field of many answers: how many are ticked\u0004%d chosen": [
+    "%d choisie",
+    "%d choisies"
+  ],
+  "Form field of many answers: the search found none\u0004No answers match": "Aucune réponse ne correspond",
+  "Form field: the answer Other of a choice, with a line to type\u0004Other": "Autre",
+  "Form field: the first line of a dropdown\u0004Choose one": "Choisissez",
+  "Form field: the line of the answer Other\u0004Other, in your words": "Autre, avec vos mots",
+  "Form field: the line of the answer Other, before anything is typed\u0004Your answer": "Votre réponse",
+  "Form steps\u0004Last step": "Dernière étape",
+  "Form steps\u0004Step %1$d of %2$d": "Étape %1$d sur %2$d",
+  "Form steps: the name of the next page\u0004Next: %s": "Ensuite : %s",
+  "Form: after sending\u0004Thank you, we have your answers": "Merci, nous avons bien reçu vos réponses",
+  "Form: the button that sends it\u0004Send": "Envoyer",
+  "Form: the button to the next page\u0004Next": "Suivant",
+  "Form: the button to the page before\u0004Back": "Retour"
+}

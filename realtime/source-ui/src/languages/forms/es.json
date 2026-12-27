@@ -1,0 +1,82 @@
+{
+  "Form error\u0004A file did not go up, add it again": "Un archivo no se subió, añádelo de nuevo",
+  "Form error\u0004Add at most %d file": [
+    "Añade como máximo %d archivo",
+    "Añade como máximo %d archivos"
+  ],
+  "Form error\u0004Check the address of the website": "Revisa la dirección del sitio web",
+  "Form error\u0004Check the address, it does not look like an email": "Revisa la dirección, no parece un correo electrónico",
+  "Form error\u0004Check the number, with its country code if it is not local": "Revisa el número, con el prefijo del país si no es local",
+  "Form error\u0004Check the postcode": "Revisa el código postal",
+  "Form error\u0004Choose a day": "Elige un día",
+  "Form error\u0004Choose a number on the scale": "Elige un número de la escala",
+  "Form error\u0004Choose a rating": "Elige una valoración",
+  "Form error\u0004Choose a time": "Elige una hora",
+  "Form error\u0004Choose at least %d answer": [
+    "Elige al menos %d respuesta",
+    "Elige al menos %d respuestas"
+  ],
+  "Form error\u0004Choose at most %d answer": [
+    "Elige como máximo %d respuesta",
+    "Elige como máximo %d respuestas"
+  ],
+  "Form error\u0004Choose one of the answers": "Elige una de las respuestas",
+  "Form error\u0004Use letters only": "Usa solo letras",
+  "Form error\u0004Use numbers only": "Usa solo números",
+  "Form error\u0004Write a number": "Escribe un número",
+  "Form error\u0004Write at least %d character": [
+    "Escribe al menos %d carácter",
+    "Escribe al menos %d caracteres"
+  ],
+  "Form error\u0004Write at most %d character": [
+    "Escribe como máximo %d carácter",
+    "Escribe como máximo %d caracteres"
+  ],
+  "Form error: a box to agree to, not ticked\u0004Agree to send": "Acepta para enviar",
+  "Form error: a choice, none picked\u0004Choose an answer": "Elige una respuesta",
+  "Form error: a field left empty\u0004Fill this in": "Rellena este campo",
+  "Form error: a field of files, none added\u0004Add a file": "Añade un archivo",
+  "Form error: a number over the highest\u0004The highest is %s": "El máximo es %s",
+  "Form error: a number under the lowest\u0004The lowest is %s": "El mínimo es %s",
+  "Form error: an answer not in the shape asked\u0004Check how this is written": "Revisa cómo está escrito",
+  "Form error: any other\u0004Check this answer": "Revisa esta respuesta",
+  "Form errors: a box to agree to, in the summary\u0004Agreement": "Consentimiento",
+  "Form errors: their summary\u0004%d answer needs a look before sending": [
+    "%d respuesta necesita una revisión antes de enviar",
+    "%d respuestas necesitan una revisión antes de enviar"
+  ],
+  "Form field of a country\u0004Choose a country": "Elige un país",
+  "Form field of a name\u0004First name": "Nombre",
+  "Form field of a name\u0004Last name": "Apellidos",
+  "Form field of a rating\u0004%1$d star of %2$d": [
+    "%1$d estrella de %2$d",
+    "%1$d estrellas de %2$d"
+  ],
+  "Form field of an address\u0004City": "Ciudad",
+  "Form field of an address\u0004Country": "País",
+  "Form field of an address\u0004County": "Condado",
+  "Form field of an address\u0004Postal code": "Código postal",
+  "Form field of an address\u0004Postcode": "Código postal",
+  "Form field of an address\u0004Province": "Provincia",
+  "Form field of an address\u0004Region": "Región",
+  "Form field of an address\u0004State": "Estado",
+  "Form field of an address\u0004Street and number": "Calle y número",
+  "Form field of an address\u0004ZIP code": "Código postal",
+  "Form field of many answers\u0004Search the answers": "Buscar en las respuestas",
+  "Form field of many answers: how many are ticked\u0004%d chosen": [
+    "%d elegida",
+    "%d elegidas"
+  ],
+  "Form field of many answers: the search found none\u0004No answers match": "Ninguna respuesta coincide",
+  "Form field: the answer Other of a choice, with a line to type\u0004Other": "Otra",
+  "Form field: the first line of a dropdown\u0004Choose one": "Elige una opción",
+  "Form field: the line of the answer Other\u0004Other, in your words": "Otra, con tus palabras",
+  "Form field: the line of the answer Other, before anything is typed\u0004Your answer": "Tu respuesta",
+  "Form steps\u0004Last step": "Último paso",
+  "Form steps\u0004Step %1$d of %2$d": "Paso %1$d de %2$d",
+  "Form steps: the name of the next page\u0004Next: %s": "Siguiente: %s",
+  "Form: after sending\u0004Thank you, we have your answers": "Gracias, hemos recibido tus respuestas",
+  "Form: the button that sends it\u0004Send": "Enviar",
+  "Form: the button to the next page\u0004Next": "Siguiente",
+  "Form: the button to the page before\u0004Back": "Atrás"
+}

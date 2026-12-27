@@ -99,6 +99,74 @@ export interface CodecPolicy {
     rules?: CameraRule[];
     /** The check's, the watch's, the moves' and the records' numbers (camera-tune.ts, CameraTune), each optional. */
     tune?: Partial<CameraTune>;
+    /**
+     * 1.0.53: the node's settings this policy was made from (callPolicy()), for every number here that isn't the
+     * policy's own: the layers, the bitrates, the heights, the screen's and the microphone's. Missing: today's numbers.
+     */
+    settings?: CallSettings | null;
+}
+
+/**
+ * The node's settings for this client (@wordplus/rtc-client 1.0.23's Room.meshSettings):
+ * a key's value, the node's or the schema's default (null where the default is the product's
+ * own rule), and whether the node set it. Every function here that takes `settings` reads its numbers from them, and
+ * without them has today's.
+ */
+export interface CallSettings {
+    get<T = unknown>( key: string ): T;
+    has( key: string ): boolean;
+    /** the document's revision; -1 before the node sent any */
+    readonly rev: number;
+    readonly applyNow?: boolean;
+}
+
+/** A number of the settings, or `fallback` without them, or where they give no number. */
+export function settingNumber( settings: CallSettings | null | undefined, key: string, fallback: number ): number {
+    const v = settings?.get<unknown>( key );
+    return typeof v === 'number' && Number.isFinite( v ) ? v : fallback;
+}
+
+/** A switch of the settings, or `fallback`. */
+export function settingFlag( settings: CallSettings | null | undefined, key: string, fallback: boolean ): boolean {
+    const v = settings?.get<unknown>( key );
+    return typeof v === 'boolean' ? v : fallback;
+}
+
+/** A word of the settings, or `fallback`. */
+export function settingWord<T extends string>( settings: CallSettings | null | undefined, key: string, fallback: T ): T {
+    const v = settings?.get<unknown>( key );
+    return typeof v === 'string' && v ? v as T : fallback;
+}
+
+/**
+ * The policy a product's camera and screen go by: from the node's settings once it sent any (settings.rev 0 or more),
+ * which say everything the codec policy does and more, else the codec policy as a node before them sends it (rtc-client's
+ * Room.meshCodecPolicy). A node of the settings sends both, the policy made from the same document, so either way a
+ * browser publishes alike. The settings go with it (CodecPolicy.settings).
+ */
+export function callPolicy( codecPolicy?: CodecPolicy | null, settings?: CallSettings | null ): CodecPolicy | null {
+    if( ! settings || ! ( settings.rev >= 0 ) ) return codecPolicy ?? null;
+    const policy: CodecPolicy = { settings };
+    const list = ( key: string ) => {
+        const v = settings.has( key ) ? settings.get<unknown>( key ) : null;
+        return Array.isArray( v ) && v.length ? v.filter( ( x ): x is string => typeof x === 'string' ) : undefined;
+    };
+    const camera = list( 'camera.codecs' ), screen = list( 'screen.codecs' );
+    if( camera ) policy.camera = camera;
+    if( screen ) policy.screen = screen;
+    if( settings.has( 'camera.backup' ) ) policy.backup = settingWord( settings, 'camera.backup', 'vp8' );
+    policy.check = settingFlag( settings, 'check.enabled', true );
+    policy.adapt = settingFlag( settings, 'adapt.enabled', true );
+    if( settings.has( 'camera.codecRules' ) ){
+        const rules = settings.get<unknown>( 'camera.codecRules' );
+        if( Array.isArray( rules ) ) policy.rules = rules as CameraRule[];
+    }
+    const tune: Partial<CameraTune> = {};
+    for( const name of Object.keys( CAMERA_TUNE_DEFAULTS ) as ( keyof CameraTune )[] ){
+        if( settings.has( 'tune.' + name ) ) tune[ name ] = settingNumber( settings, 'tune.' + name, CAMERA_TUNE_DEFAULTS[ name ] );
+    }
+    if( Object.keys( tune ).length ) policy.tune = tune;
+    return policy;
 }
 
 export interface CameraCodecOptions {
@@ -257,18 +325,25 @@ export interface CameraRule {
 }
 
 /**
- * The rules where the policy has no `rules` key: Windows and Linux (ChromeOS too, cameraEnvironment()), every browser
- * and kind of device, put VP9 first, ahead of a hardware H.264 that may drop frames there (Chrome trusts no Windows
- * encoder's rate control for H.264). These are also the only machines the camera check measures by default
- * (camera-check.ts). A Mac, an iPhone or iPad and Android are named by none: their hardware H.264 goes out first,
- * unmeasured. A week of calls to 2026-10-24 (production traces, viewers' freezes by sender): hardware H.264 frozen
- * 2.1% of the time watched from Windows, 13% of its 91 senders 5% or more, 3.7% from Linux and ChromeOS, 1.5% from a Mac
- * and from iOS, 0.7% from an Android browser, none of its 19 senders 5% or more. So Android stays on hardware H.264
- * first, like a Mac and iOS, in browsers and the app; VP9 goes first only on Windows, Linux and the rest.
+ * The rules where the policy has no `rules` key, and the only machines the camera check measures by default
+ * (camera-check.ts): Windows and Linux (ChromeOS too, cameraEnvironment()), every browser, kind of device and GPU.
+ *
+ * Windows measures its hardware H.264 first (1.0.55), then VP9, then VP8. Many Windows encoders carry a camera well, and
+ * the ones that don't drop whole frames (Chrome turns its own rate control off over AMD's and Qualcomm's H.264 encoder:
+ * Chromium's gpu_driver_bug_list.json, entries 448 and 449), which the check counts before the camera goes out and the
+ * call's watch counts after (encoder-watch.ts): either way the camera goes on in VP9, remembered for a month. Whichever
+ * encoder Chrome opens is what is measured, not a GPU's name: on a PC with two GPUs, WebGPU's name for one says nothing
+ * of the encoder, which Chrome picks among every hardware H.264 encoder there by merit (1.0.50 went by the name, 1.0.54
+ * put VP9 first everywhere instead). Linux keeps VP9 first: Chrome there encodes nothing in hardware by default.
+ *
+ * A Mac, an iPhone or iPad and Android are named by none: their hardware H.264 goes out first, unmeasured. A week of
+ * calls to 2026-10-24 (production traces, viewers' freezes by sender): hardware H.264 frozen 2.1% of the time watched
+ * from Windows, 13% of its 91 senders 5% or more, 3.7% from Linux and ChromeOS, 1.5% from a Mac and from iOS, 0.7% from
+ * an Android browser, none of its 19 senders 5% or more. A node's own rules may still name a GPU (cameraRuleFor()).
  * Firefox sends VP8 wherever it is (codecsOf()).
  */
 export const DEFAULT_CAMERA_RULES: readonly CameraRule[] = Object.freeze( [
-    { os: 'windows', camera: [ 'vp9', 'h264:hw', 'vp8' ] },
+    { os: 'windows', camera: [ 'h264:hw', 'vp9', 'vp8' ] },
     { os: 'linux', camera: [ 'vp9', 'h264:hw', 'vp8' ] }
 ] as CameraRule[] );
 
@@ -351,9 +426,15 @@ export function knownAdapter(): string | null | undefined {
     return adapterName;
 }
 
-/** Whether any of rules names a graphics maker: a check waits for the adapter's name only then. */
-export function rulesNeedGpu( rules: readonly CameraRule[] ): boolean {
-    return rules.some( ( r ) => !! r && typeof r === 'object' && r.gpu !== undefined );
+/**
+ * Whether any of rules names a graphics maker: a check waits for the adapter's name only then. Given env (this browser's,
+ * its GPU not read yet), only a rule that could match it counts, so a Mac's camera doesn't wait for the adapter's name
+ * of a rule for Windows.
+ */
+export function rulesNeedGpu( rules: readonly CameraRule[], env?: CameraEnvironment ): boolean {
+    return rules.some( ( r ) => !! r && typeof r === 'object' && r.gpu !== undefined
+        && ( ! env || ( ( r.os === undefined || r.os === env.os ) && ( r.browser === undefined || r.browser === env.browser )
+            && ( r.device === undefined || r.device === env.device ) ) ) );
 }
 
 /**
@@ -724,14 +805,24 @@ const cameraList = ( options: CameraCodecOptions ): readonly string[] => {
  * room. The built-in rules (a policy without the key) only where the camera's list has VP9 (on the mesh), so a camera off
  * it, or under a policy without VP9, keeps its list as it was; the node's own rules as they are. Null where none matches.
  */
-export function cameraRuleOrder( agent: string, options: CameraCodecOptions = {} ): readonly string[] | null {
+export function cameraRuleOrder( agent: string, options: CameraCodecOptions = {}, builtIn: readonly CameraRule[] = DEFAULT_CAMERA_RULES ): readonly string[] | null {
     if( legacyCamera( options ) || options.encrypted ) return null;
     const policy = options.policy ?? null;
     const own = !! policy && Object.prototype.hasOwnProperty.call( policy, 'rules' );
     if( ! own && ! cameraList( options ).some( ( e ) => nameOf( e ) === 'vp9' ) ) return null;
-    const rule = cameraRuleFor( cameraRules( policy ), cameraEnvironment( agent, options.gpu !== undefined ? options.gpu : adapterName ) );
+    const rule = cameraRuleFor( own ? cameraRules( policy ) : builtIn, cameraEnvironment( agent, options.gpu !== undefined ? options.gpu : adapterName ) );
     return rule ? rule.camera : null;
 }
+
+/**
+ * The built-in rules a call's screen takes where the policy has no `rules` key: VP9 first on Windows and Linux, as the
+ * camera's were until 1.0.55. A screen in VP9 in one layer marked motion was measured the smoothest from Windows, and
+ * the camera's measuring of its hardware H.264 says nothing of a screen's.
+ */
+export const DEFAULT_SCREEN_RULES: readonly CameraRule[] = Object.freeze( [
+    { os: 'windows', camera: [ 'vp9', 'h264:hw', 'vp8' ] },
+    { os: 'linux', camera: [ 'vp9', 'h264:hw', 'vp8' ] }
+] as CameraRule[] );
 
 /**
  * A camera on the old rules exactly, as before the camera check: not a checked call's (a stream's, the SDK's group
@@ -790,12 +881,26 @@ export function encodesInHardware( codec: CameraCodec, agent: string, hardware: 
 }
 
 /**
- * The screen's codec, as cameraCodecFor() the camera's (the server's policy's screen list; VP8 without one). A camera's
- * dropped frames don't steer it: a screen costs an encoder little but where it moves, and VP8 shares a screen worse.
+ * The screen's codecs on this device, in the order to try them: the server's policy's screen list as it is; else the
+ * rule for this machine (cameraRuleOrder(): the node's rules where it sends them, else DEFAULT_SCREEN_RULES, Windows and
+ * Linux VP9 first, then hardware H.264, then VP8), without what its camera won't send here (hardware that dropped
+ * frames, software too heavy for its CPU), as a call's camera has it; else DEFAULT_SCREEN_POLICY, a Mac, iOS and
+ * Android in hardware H.264. A Windows PC's hardware H.264 gets no rate control Chrome trusts, and its screen went out
+ * at 15 frames or fewer from an AMD encoder. VP8 last, alone from Firefox and in an encrypted room. The rule is the
+ * machine's whatever its GPU (1.0.51): where a node's rule puts a camera on some GPU in hardware H.264, its screen stays
+ * in VP9 in one layer marked motion, as measured smoothest from Windows, and the same whether a camera check read the
+ * GPU's name on this page or not. A Windows camera measured in hardware H.264 first (1.0.55) leaves its screen in VP9.
  */
+export function screenCodecOrder( agent: string, hardware: CameraHardware, options: CameraCodecOptions = {} ): CameraCodec[] {
+    if( options.policy?.screen?.length ) return codecsOf( options.policy.screen, agent, hardware, options );
+    const ruled = cameraRuleOrder( agent, { ...options, gpu: null }, DEFAULT_SCREEN_RULES );
+    if( ruled ) return codecsOf( ruled, agent, hardware, { ...options, avoid: avoidOf( agent, options ) } );
+    return codecsOf( DEFAULT_SCREEN_POLICY, agent, hardware, options );
+}
+
+/** The screen's codec, the first of screenCodecOrder(). */
 export function screenCodecFor( agent: string, hardware: CameraHardware, options: CameraCodecOptions = {} ): CameraCodec {
-    const list = options.policy?.screen?.length ? options.policy.screen : DEFAULT_SCREEN_POLICY;
-    return pickCodec( list, agent, hardware, options );
+    return screenCodecOrder( agent, hardware, options )[0];
 }
 
 /**
@@ -853,8 +958,11 @@ export interface CameraChoice {
  * what this browser found of it (vp9Height(): VP9_TOP_HEIGHT once measured able there, CAMERA_STEP_DOWN_HEIGHT else).
  */
 export function choiceHeight( codec: CameraCodec, hardware: boolean, agent: string, options: CameraCodecOptions = {} ): number {
-    if( codec !== 'vp9' || hardware || legacyCamera( options ) || options.encrypted ) return cameraMaxHeight( codec, hardware );
-    return vp9Height( agent, Date.now(), cameraTune( options.policy ) );
+    const settings = options.policy?.settings;
+    if( codec !== 'vp9' || hardware || legacyCamera( options ) || options.encrypted ) return cameraMaxHeight( codec, hardware, settings );
+    // camera.vp9FullHdAfterCheck false (1.0.53): VP9 in software at the software height, however it measured
+    if( ! settingFlag( settings, 'camera.vp9FullHdAfterCheck', true ) ) return cameraMaxHeight( codec, false, settings );
+    return Math.min( vp9Height( agent, Date.now(), cameraTune( options.policy ) ), Math.max( cameraMaxHeight( codec, true, settings ), CAMERA_STEP_DOWN_HEIGHT ) );
 }
 
 /** roomCallCodec(), with what cameraPublish() and fitCameraTrack() need to know of it. */
@@ -883,7 +991,7 @@ export interface CameraPublish {
      * VP9 and AV1: one stream of three spatial layers, each twice the one below as the simulcast's are, and three
      * temporal ones (livekit-client's default for them), which the media server forwards a layer of per viewer.
      */
-    scalabilityMode?: 'L3T3_KEY';
+    scalabilityMode?: CameraScalability;
     /** Behind any codec but VP8, at its own bitrate, for a viewer that decodes none of it. */
     backup: { maxBitrate: number, maxFramerate: number } | null;
     /** Which codec that is (CameraChoice.backup); null with no backup. */
@@ -908,34 +1016,59 @@ export interface CameraPublish {
  * either at those. VP9 and AV1 go as one SVC stream (scalabilityMode), at about 70% and 60% of VP8's.
  *
  * backupCodec: what goes behind it (CameraChoice.backup); VP8 when not given, and nothing behind VP8.
+ *
+ * settings (1.0.53): the node's, which give each of these numbers (camera.ladder.1080, camera.ladder.720,
+ * camera.topKbps.<codec>.<1080|720>, camera.fps, camera.svcMode); without them, the ones above.
  */
-export function cameraPublish( codec: CameraCodec, height: number, backupCodec?: 'vp8' | 'h264' | null ): CameraPublish | null {
+export function cameraPublish( codec: CameraCodec, height: number, backupCodec?: 'vp8' | 'h264' | null, settings?: CallSettings | null ): CameraPublish | null {
     if( height < 720 ) return null;
 
     const full = height >= 1080;
+    const size = full ? '1080' : '720';
+    const fps = Math.round( settingNumber( settings, 'camera.fps', 30 ) );
+    const top = ( name: CameraCodec, fallback: number ) => ( {
+        maxBitrate: Math.round( settingNumber( settings, `camera.topKbps.${name}.${size}`, fallback / 1000 ) * 1000 ),
+        maxFramerate: fps
+    } );
     const tops: Record<CameraCodec, { maxBitrate: number, maxFramerate: number }> = {
-        h265: { maxBitrate: full ? H265_TOP_1080 : H265_TOP_720, maxFramerate: 30 },
-        h264: { maxBitrate: full ? 3_500_000 : 1_800_000, maxFramerate: 30 },
-        vp8: { maxBitrate: full ? 4_000_000 : 2_000_000, maxFramerate: 30 },
-        vp9: { maxBitrate: full ? 2_800_000 : 1_400_000, maxFramerate: 30 },
-        av1: { maxBitrate: full ? 2_400_000 : 1_200_000, maxFramerate: 30 }
+        h265: top( 'h265', full ? H265_TOP_1080 : H265_TOP_720 ),
+        h264: top( 'h264', full ? 3_500_000 : 1_800_000 ),
+        vp8: top( 'vp8', full ? 4_000_000 : 2_000_000 ),
+        vp9: top( 'vp9', full ? 2_800_000 : 1_400_000 ),
+        av1: top( 'av1', full ? 2_400_000 : 1_200_000 )
     };
     const behind = codec === 'vp8' ? null : backupCodec === undefined ? 'vp8' : backupCodec === 'h264' && codec === 'h264' ? 'vp8' : backupCodec;
 
     return {
         codec,
         top: tops[ codec ],
-        layers: full ? [
-            { width: 480, height: 270, bitrate: 400_000, fps: 30 },
-            { width: 960, height: 540, bitrate: 1_200_000, fps: 30 }
-        ] : [
-            { width: 320, height: 180, bitrate: 200_000, fps: 30 },
-            { width: 640, height: 360, bitrate: 600_000, fps: 30 }
-        ],
-        ...( codec === 'vp9' || codec === 'av1' ? { scalabilityMode: 'L3T3_KEY' as const } : {} ),
+        layers: ladderOf( settings, size ),
+        ...( codec === 'vp9' || codec === 'av1' ? { scalabilityMode: settingWord( settings, 'camera.svcMode', 'L3T3_KEY' as CameraScalability ) } : {} ),
         backup: behind ? tops[ behind ] : null,
         backupCodec: behind
     };
+}
+
+/** How a camera in VP9 or AV1 goes out in layers (camera.svcMode): three spatial ones by default. */
+export type CameraScalability = 'L3T3_KEY' | 'L3T3' | 'L2T3_KEY' | 'L2T2_KEY' | 'L1T3' | 'L1T2';
+
+/** The lower layers of a camera at 1080 or 720 lines, smallest first, each 16:9 of an even width (camera.ladder.*). */
+function ladderOf( settings: CallSettings | null | undefined, size: '1080' | '720' ): CallLayer[] {
+    const fallback = size === '1080' ? [
+        { width: 480, height: 270, bitrate: 400_000, fps: 30 },
+        { width: 960, height: 540, bitrate: 1_200_000, fps: 30 }
+    ] : [
+        { width: 320, height: 180, bitrate: 200_000, fps: 30 },
+        { width: 640, height: 360, bitrate: 600_000, fps: 30 }
+    ];
+    const given = settings?.has( 'camera.ladder.' + size ) ? settings.get<unknown>( 'camera.ladder.' + size ) : null;
+    if( ! Array.isArray( given ) || ! given.length ) return fallback;
+    const top = size === '1080' ? 1080 : 720;
+    const layers = given
+        .filter( ( l ): l is { h: number, kbps: number, fps: number } => !! l && [ l.h, l.kbps, l.fps ].every( ( n ) => typeof n === 'number' && Number.isFinite( n ) ) )
+        .filter( ( l ) => l.h < top )
+        .map( ( l ) => ( { width: evenOf( l.h * 16 / 9 ), height: Math.round( l.h ), bitrate: Math.round( l.kbps * 1000 ), fps: Math.round( l.fps ) } ) );
+    return layers.length ? layers : fallback;
 }
 
 /**
@@ -949,9 +1082,13 @@ export function cameraPublish( codec: CameraCodec, height: number, backupCodec?:
  * hardware: whether this device encodes it in hardware (CameraChoice.hardware); not given, H.264 and H.265 are taken
  * to be, VP8, VP9 and AV1 not. Any codec in software goes out from 720 lines: VP9 and AV1 cost a CPU more than VP8.
  * The one exception is a checked call camera in VP9 that this browser measured able at 1080 (choiceHeight()).
+ *
+ * settings (1.0.53): camera.maxHeight.hw and camera.maxHeight.sw, the node's to change; 1080 and 720 without them.
  */
-export function cameraMaxHeight( codec: CameraCodec, hardware?: boolean ): number {
-    return ( hardware ?? ( codec === 'h264' || codec === 'h265' ) ) ? 1080 : 720;
+export function cameraMaxHeight( codec: CameraCodec, hardware?: boolean, settings?: CallSettings | null ): number {
+    return ( hardware ?? ( codec === 'h264' || codec === 'h265' ) )
+        ? Math.round( settingNumber( settings, 'camera.maxHeight.hw', 1080 ) )
+        : Math.round( settingNumber( settings, 'camera.maxHeight.sw', 720 ) );
 }
 
 /**
@@ -963,9 +1100,10 @@ export function cameraMaxHeight( codec: CameraCodec, hardware?: boolean ): numbe
  *
  * And a camera opened in a mode of fewer than CAMERA_MIN_FPS frames is tried at smaller sizes (fasterCameraMode).
  */
-export async function fitCameraTrack( track: MediaStreamTrack, codec: CameraCodec, hardware?: boolean, maxHeight?: number ): Promise<number> {
+export async function fitCameraTrack( track: MediaStreamTrack, codec: CameraCodec, hardware?: boolean, maxHeight?: number,
+    settings?: CallSettings | null ): Promise<number> {
     const { width, height } = cameraSize( track );
-    const max = maxHeight && maxHeight > 0 ? maxHeight : cameraMaxHeight( codec, hardware );
+    const max = maxHeight && maxHeight > 0 ? maxHeight : cameraMaxHeight( codec, hardware, settings );
     if( height > max ){
         let constraints: MediaTrackConstraints | undefined;
         try {
@@ -977,7 +1115,7 @@ export async function fitCameraTrack( track: MediaStreamTrack, codec: CameraCode
         }
         if( constraints ) await applyWithin( track, constraints );
     }
-    await fasterCameraMode( track );
+    await fasterCameraMode( track, settings );
     return cameraSize( track ).height;
 }
 
@@ -995,7 +1133,7 @@ const cameraSize = ( track: MediaStreamTrack ) => {
     }
 };
 
-/** Asks the camera for constraints, within FIT_TIMEOUT_MS; one it can't take, or that takes longer, changes nothing. */
+/** Try a capture constraint without blocking publication if the device refuses or takes too long. */
 async function applyWithin( track: MediaStreamTrack, constraints: MediaTrackConstraints ): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -1004,7 +1142,7 @@ async function applyWithin( track: MediaStreamTrack, constraints: MediaTrackCons
             new Promise<void>( ( resolve ) => { timer = setTimeout( resolve, FIT_TIMEOUT_MS ); } )
         ] );
     } catch {
-        // the camera stays as it is
+        // The track keeps its existing settings.
     } finally {
         clearTimeout( timer );
     }
@@ -1024,8 +1162,9 @@ const CAMERA_FASTER_TRIES = 2;
  * A camera opened in a mode of fewer than CAMERA_MIN_FPS frames (its settings' frameRate, the mode's, not what a dim
  * room leaves of it) is asked for smaller sizes at 30 frames, and kept at the first whose mode gives CAMERA_MIN_FPS or
  * more; none does, it goes back to what it was asked before. A browser that says no frame rate is left as it is.
+ * settings (1.0.53): camera.minFps, the node's (0: never); CAMERA_MIN_FPS without them.
  */
-export async function fasterCameraMode( track: MediaStreamTrack ): Promise<void> {
+export async function fasterCameraMode( track: MediaStreamTrack, settings?: CallSettings | null ): Promise<void> {
     const rate = () => {
         try {
             return track.getSettings().frameRate ?? 0;
@@ -1033,8 +1172,9 @@ export async function fasterCameraMode( track: MediaStreamTrack ): Promise<void>
             return 0;
         }
     };
+    const minFps = settingNumber( settings, 'camera.minFps', CAMERA_MIN_FPS );
     const fps = rate();
-    if( ! fps || fps >= CAMERA_MIN_FPS ) return;
+    if( ! minFps || ! fps || fps >= minFps ) return;
     const { width, height } = cameraSize( track );
     if( ! height ) return;
     let before: MediaTrackConstraints;
@@ -1060,7 +1200,7 @@ export async function fasterCameraMode( track: MediaStreamTrack ): Promise<void>
         if( aspect ) constraints.width = { ideal: evenOf( h * aspect ) };
         else delete constraints.width;
         await applyWithin( track, constraints );
-        if( rate() >= CAMERA_MIN_FPS ) return;
+        if( rate() >= minFps ) return;
     }
     await applyWithin( track, before );
 }
@@ -1072,8 +1212,36 @@ export async function fasterCameraMode( track: MediaStreamTrack ): Promise<void>
 const H265_TOP_1080 = 2_500_000;
 const H265_TOP_720 = 1_300_000;
 
+/**
+ * The most a call's upload may be tried for, kbit/s (x-google-max-bitrate). Chromium tries a connection for no more than
+ * 5 Mbit/s unless told, and its estimate climbs from there only with what is sent: measured 24 Dec 2026 on a 40 Mbit/s
+ * upload, a direct call's 1440p screen went out at 4.9 Mbit/s of its 14, and a room's H.264 one at 4 to 6 of its 10.
+ * Just above the sum of all a page sends, as it is the most the connection sends too. Never a floor: the estimate still
+ * goes by what the connection carries, and each sender's own ceiling stands. A direct call names it itself (peer.ts), as
+ * its estimate is of the whole way to the other side. A room's is ROOM_UPLOAD_MOST_KBPS (room-upload.ts).
+ */
+export const UPLOAD_MOST_KBPS = 20_000;
+
+/**
+ * The estimate from which an upload is wide enough to be tried further, bits a second: what Chromium tries for by itself.
+ * Asked for several times in a row (peer.ts, room-upload.ts), so a narrower upload never gets there and its call stays
+ * exactly as the browser has it. Naming a maximum makes Chrome try the upload anew at once, which costs the sound on a
+ * line that has nothing to give: on 750 kbit/s, 2.2% of it made up over the 8 s after a share, against 0.8% without (9
+ * calls each, 25 Dec 2026).
+ */
+export const UPLOAD_WIDE_BPS = 5_000_000;
+
 /** A shared screen in a group call: up to 10 Mbit/s at 30 frames, the library's own is 1080p at 15 and 2.5. */
 export const SCREEN_ENCODING = { maxBitrate: 10_000_000, maxFramerate: 30, priority: 'medium' as const };
+
+/** SCREEN_ENCODING as the node's settings give it (screen.maxKbps, screen.fps), 1.0.53: live, applyScreenSettings(). */
+export function screenEncoding( settings?: CallSettings | null ): typeof SCREEN_ENCODING {
+    return {
+        maxBitrate: Math.round( settingNumber( settings, 'screen.maxKbps', SCREEN_ENCODING.maxBitrate / 1000 ) * 1000 ),
+        maxFramerate: Math.round( settingNumber( settings, 'screen.fps', SCREEN_ENCODING.maxFramerate ) ),
+        priority: SCREEN_ENCODING.priority
+    };
+}
 
 /**
  * A shared screen's track is marked motion, and its sender keeps its resolution when it must give: smooth wherever the
@@ -1082,89 +1250,163 @@ export const SCREEN_ENCODING = { maxBitrate: 10_000_000, maxFramerate: 30, prior
  * VideoToolbox went out at 10 frames a second on 3.9 of the 10 Mbit/s it may take, at an average quantizer of 43;
  * marked motion, 24-26 frames at 42, and text as sharp as before (16 in H.264, 2 in VP8 where detail gave 15), on more
  * bits (the mesh lab's TestScreenShareBusyMatrix, 2026-10-18; a Windows PC's share in H.264 from its AMD encoder went
- * out at 15 frames or fewer): smooth without losing details. That is H.264's and VP8's: a screen in VP9 or AV1 is the
- * other way round (SCREEN_CONTENT_HINT_SVC).
+ * out at 15 frames or fewer): smooth without losing details. A screen in VP9 or AV1 too, in one layer
+ * (SCREEN_SCALABILITY_MODE_SVC).
  */
 export const SCREEN_CONTENT_HINT = 'motion';
 export const SCREEN_DEGRADATION = 'maintain-resolution' as const;
 
 /**
- * A shared screen's track in VP9 or AV1 is marked detail (1.0.44): Chrome encodes it in its screen-content mode, which
- * keeps scrolled text sharp, where marked motion it encodes it as camera video, which blurs it. Chromium 156, a 1080-line
- * page scrolled every frame on a 5 Mbit/s budget, one spatial layer: motion at an average quantizer of 208 of 255 and 7
- * frames a second on 4.7 Mbit/s, detail at 152 and 18 frames on 3.5. The screen-content mode sends nothing of a screen
- * in two spatial layers, so such a screen goes out in one (@wordplus/rtc-client 1.0.19 keeps the hint for it).
+ * A screen in VP9 or AV1 goes out in one layer, no temporal layers, marked motion as H.264 is (1.0.47; @wordplus/rtc-client
+ * 1.0.20 keeps the mode and the mark). Chromium 156, a room's share of 1440 lines on up to 10 Mbit/s: marked motion in
+ * L1T1, a page scrolled every frame at 28 to 29 frames a second and an average quantizer of 10.6, a video with a cut
+ * every 2 s at 27 to 29 frames; marked motion with temporal layers (L1T2, L1T3), the scrolled page fell to 5 to 8 frames
+ * at 208 of 255 in every run; marked detail (1.0.44 to 1.0.46), 19 to 26 frames at 32 on a fifth of the budget, as
+ * Chrome's screen-content mode holds frames back. Shared from a Windows PC through the mesh, motion in L1T1 was the
+ * smoothest of the three. A viewer that can't take it whole gets it whole, as a VP8 screen.
  */
-export const SCREEN_CONTENT_HINT_SVC = 'detail';
-
-/**
- * A screen in VP9 or AV1 goes out in one spatial layer of two frame rates (1.0.45; @wordplus/rtc-client 1.0.20 keeps
- * it, earlier ones send L1T3). Chromium 156, 1080 lines on a 5 Mbit/s budget, marked detail: a page scrolled every
- * frame at an average quantizer of 141 against L1T3's 152, a video with a cut every 2 s at 20 frames a second against 14.
- */
-export const SCREEN_SCALABILITY_MODE_SVC = 'L1T2';
+export const SCREEN_SCALABILITY_MODE_SVC = 'L1T1';
 
 export interface ScreenPublish {
     codec: CameraCodec;
-    /** Half the screen's size at 15 frames, for a viewer that can't take it whole: in H.264 and H.265 only. */
+    /** The fallback size, normally half the screen. A VP8 tab has a single quarter-size fallback. */
     layer: CallLayer | null;
-    /** Whether it goes out in two pictures (the layer's); false is to be passed too, or livekit-client adds a second. */
+    /** A quarter-size picture for small tiles and slow viewers of a large H.264 share. */
+    smallLayer?: CallLayer;
+    /** Whether it goes out in several sizes. Pass false too, or livekit-client adds a second. */
     simulcast: boolean;
-    /** What its track is marked (MediaStreamTrack.contentHint): SCREEN_CONTENT_HINT_SVC in VP9 or AV1, else SCREEN_CONTENT_HINT. */
-    contentHint: typeof SCREEN_CONTENT_HINT | typeof SCREEN_CONTENT_HINT_SVC;
-    /** VP9 and AV1 only: SCREEN_SCALABILITY_MODE_SVC, to pass as the publish's scalabilityMode. */
+    /** What its track is marked (MediaStreamTrack.contentHint): SCREEN_CONTENT_HINT in every codec, or screen.contentHint. */
+    contentHint: ScreenContentHint;
+    /** For VP9 and AV1, or per encoding on a VP8 tab. */
     scalabilityMode?: typeof SCREEN_SCALABILITY_MODE_SVC;
 }
 
 /**
- * A screen in H.264 or H.265 from 1280 by 640 goes out in two pictures: the whole one for everyone who can take it, and
+ * A screen in H.264 or H.265 from 1280 by 640 goes out in at least two pictures: the whole one for everyone who can take it, and
  * one half its size at 15 frames for a connection that can't (Opera behind a VPN froze on a 2560×1428 share it could
  * only take whole), which the media server picks per viewer.
  *
- * In VP8 it goes out whole only, one picture (simulcast false; livekit-client adds a second of its own otherwise): Chrome
- * encodes a screen in VP8 simulcast in its screen-share mode, which held a 2560×1440 document scrolling to 5 frames a
- * second at an average quantizer of 98, the viewer shown the half one at 15, while the same screen whole went out at 28
- * frames and 20 (TestScreenShareQualityMatrix, 2026-10-18; a Windows PC's share, its CPU and upload idle, "not smooth,
- * framerate seems to be bad"). Smaller screens go out whole.
+ * Most VP8 shares use one picture. Chrome held a 1440p VP8 simulcast to 5 fps on a scrolling document. For a
+ * captured 1080p browser tab, one temporal layer per size keeps motion smooth and gives the node a small stream
+ * for viewers who would otherwise lose almost every frame. This works with encrypted frames too.
  *
- * In VP9 or AV1 it goes out whole, one spatial layer of two frame rates (SCREEN_SCALABILITY_MODE_SVC), marked detail
- * (SCREEN_CONTENT_HINT_SVC): sharp as it scrolls, where two spatial layers can be had only as camera video, which blurs
- * it, and two pictures not at all (the mesh's worker refuses VP9 and AV1 as simulcast). A viewer that can't take it
- * whole is given half its frames.
+ * In VP9 or AV1 it goes out whole, one layer marked motion (SCREEN_SCALABILITY_MODE_SVC): two spatial layers blur a
+ * scrolled page, temporal layers drop its frames, and two pictures can't be had at all (the mesh's worker refuses VP9
+ * and AV1 as simulcast).
  */
-export function screenPublish( width: number, height: number, codec: CameraCodec = 'vp8' ): ScreenPublish {
-    if( codec === 'vp9' || codec === 'av1' ) return { codec, layer: null, simulcast: false, contentHint: SCREEN_CONTENT_HINT_SVC, scalabilityMode: SCREEN_SCALABILITY_MODE_SVC };
-    if( ( codec !== 'h264' && codec !== 'h265' ) || width < 1280 || height < 640 ) return { codec, layer: null, simulcast: false, contentHint: SCREEN_CONTENT_HINT };
+export function screenPublish( width: number, height: number, codec: CameraCodec = 'vp8', settings?: CallSettings | null, agent = '', displaySurface?: string ): ScreenPublish {
+    // 1.0.53: the node's numbers (screen.simulcastFromWidth/Height, screen.lowLayerKbps/Fps, screen.contentHint), and
+    // screen.vp8Simulcast, the apps' rule (a large screen in VP8 with the half layer), off by default
+    const contentHint = settingWord<ScreenContentHint>( settings, 'screen.contentHint', SCREEN_CONTENT_HINT );
+    const fromW = settingNumber( settings, 'screen.simulcastFromWidth', 1280 ), fromH = settingNumber( settings, 'screen.simulcastFromHeight', 640 );
+    if( codec === 'vp9' || codec === 'av1' ) return { codec, layer: null, simulcast: false, contentHint, scalabilityMode: SCREEN_SCALABILITY_MODE_SVC };
+    const whole: ScreenPublish = { codec, layer: null, simulcast: false, contentHint };
+    if( width < fromW || height < fromH ) return whole;
+    const vp8Tab = codec === 'vp8' && displaySurface === 'browser' && height === 1080 && width <= 1920
+        && ! settings?.has( 'screen.vp8Simulcast' ) && ! settings?.has( 'screen.maxKbps' );
+    const layered = codec === 'h264' || codec === 'h265' || ( codec === 'vp8' && settingFlag( settings, 'screen.vp8Simulcast', false ) );
+    if( ! layered && ! vp8Tab ) return whole;
 
-    return { codec, layer: { width: Math.round( width / 2 ), height: Math.round( height / 2 ), bitrate: 1_500_000, fps: 15 }, simulcast: true, contentHint: SCREEN_CONTENT_HINT };
+    const layer = {
+        width: Math.round( width / 2 ), height: Math.round( height / 2 ),
+        bitrate: Math.round( settingNumber( settings, 'screen.lowLayerKbps', 1500 ) * 1000 ),
+        fps: Math.round( settingNumber( settings, 'screen.lowLayerFps', 15 ) )
+    };
+    // A 540p layer alone left a 1.5 Mbit/s viewer on the same slide for
+    // 33 seconds while another watched at 1080p. Split the default fallback
+    // budget, leaving the full picture and custom node settings alone.
+    // A 16:10 desktop fitted to the room's 1080 lines is 1728 pixels wide.
+    if( ( codec === 'h264' || vp8Tab ) && width >= 1728 && height >= 1080 && contentHint === 'motion'
+        && layer.bitrate === 1_500_000 && layer.fps === 15 && agent ){
+        const { browser, device } = cameraEnvironment( agent );
+        if( device === 'desktop' && ( browser === 'chrome' || browser === 'edge' || browser === 'opera' ) ){
+            const smallLayer = { width: Math.round( width / 4 ), height: Math.round( height / 4 ), bitrate: 350_000, fps: 12 };
+            // RTC 1.0.32 applies L1T1 to both VP8 encodings before the first offer.
+            if( vp8Tab ) return { codec, layer: smallLayer, simulcast: true, contentHint, scalabilityMode: 'L1T1' };
+            return { codec, layer: { ...layer, bitrate: layer.bitrate - smallLayer.bitrate }, smallLayer, simulcast: true, contentHint };
+        }
+    }
+    return layered ? { codec, layer, simulcast: true, contentHint } : whole;
 }
+
+// A Chrome tab left on a slide can fall to one capture a second. H.264
+// then spends a whole second's budget on one update. Even the smallest
+// layer lost every replacement keyframe to a 160 ms queue at 1.5 Mbps.
+const TAB_MIN_FPS = 8;
+
+/** Prepare the captured track before the room client creates its encoders. */
+export async function prepareRoomScreen( track: MediaStreamTrack, screen: ScreenPublish ): Promise<void> {
+    try {
+        track.contentHint = screen.contentHint;
+    } catch {
+        // Some tracks don't accept a hint.
+    }
+    if( ! screen.smallLayer && ! ( screen.codec === 'vp8' && screen.simulcast && screen.scalabilityMode === 'L1T1' ) ) return;
+
+    try {
+        const { displaySurface, frameRate } = track.getSettings();
+        if( displaySurface !== 'browser' || ( frameRate !== undefined && frameRate < TAB_MIN_FPS ) ) return;
+
+        // The minimum can only be requested after capture. Keep the size,
+        // target and upper limit, including any explicit slower capture.
+        const constraints = track.getConstraints();
+        const rate = constraints.frameRate;
+        const fps = typeof rate === 'number' ? { ideal: rate } : rate ?? {};
+        if( fps.exact !== undefined || fps.min !== undefined || ( fps.max ?? TAB_MIN_FPS ) < TAB_MIN_FPS
+            || ( fps.ideal ?? TAB_MIN_FPS ) < TAB_MIN_FPS || constraints.advanced?.some( c => c.frameRate !== undefined ) ) return;
+
+        await applyWithin( track, { ...constraints, frameRate: { ...fps, min: TAB_MIN_FPS } } );
+    } catch {
+        // A track without readable capture settings can still be shared.
+    }
+}
+
+/** What a room's screen track may be marked (screen.contentHint). */
+export type ScreenContentHint = 'motion' | 'detail' | 'text';
 
 /**
  * A shared screen sent for a video played on it, the presenter's "Optimize for video" (1.0.45): marked motion, which
- * Chrome encodes as camera video, and keeping its frame rate when the link or the CPU can't give both, so a cut in the
- * video comes out whole at once. In the screen-content mode a VP9 screen of a video with a cut every 2 s went out at 14
- * frames a second, each cut rough for the frames after it; marked motion, at 27. Text blurs as it scrolls, so the
- * presenter turns it on for a video and off again.
+ * Chrome encodes as camera video, and keeping its frame rate when the link or the CPU can't give both. In the
+ * screen-content mode a VP9 screen of a video with a cut every 2 s went out at 14 frames a second, each cut rough for
+ * the frames after it; marked motion, at 27.
  */
 export const SCREEN_DEGRADATION_VIDEO = 'maintain-framerate' as const;
 
+/**
+ * A direct call's shared screen is marked detail, Chrome's screen-content mode, in every codec: it goes out in the codec
+ * that keeps text (codecs.ts), AV1 or VP9 first. Rooms mark theirs motion (SCREEN_CONTENT_HINT).
+ */
+export const DIRECT_SCREEN_CONTENT_HINT = 'detail';
+
 export interface ScreenVideoMode {
-    contentHint: typeof SCREEN_CONTENT_HINT | typeof SCREEN_CONTENT_HINT_SVC;
-    degradationPreference: typeof SCREEN_DEGRADATION | typeof SCREEN_DEGRADATION_VIDEO;
+    contentHint: ScreenContentHint;
+    degradationPreference: RTCDegradationPreference;
 }
 
 /**
- * How a screen shared in `codec` is sent: for a video played on it (forVideo), or as screenPublish marks it. A direct
- * call marks its share detail in every codec (it sends a screen in the codec that keeps text), so it passes 'vp9'.
+ * How a room's screen shared in `codec` is sent: for a video played on it (forVideo), its frame rate kept, or as
+ * screenPublish marks it, its resolution kept. Marked motion either way, in every codec. settings (1.0.53):
+ * screen.contentHint and screen.degradation, the node's ("default" there: balanced, the browser's own); a video's
+ * frame rate is kept whatever they say.
  */
-export function screenVideoMode( codec: CameraCodec, forVideo: boolean ): ScreenVideoMode {
-    if( forVideo ) return { contentHint: SCREEN_CONTENT_HINT, degradationPreference: SCREEN_DEGRADATION_VIDEO };
+export function screenVideoMode( codec: CameraCodec, forVideo: boolean, settings?: CallSettings | null ): ScreenVideoMode {
+    const contentHint = settingWord<ScreenContentHint>( settings, 'screen.contentHint', SCREEN_CONTENT_HINT );
+    if( forVideo ) return { contentHint: 'motion', degradationPreference: SCREEN_DEGRADATION_VIDEO };
+    const degradation = settingWord( settings, 'screen.degradation', SCREEN_DEGRADATION as string );
+    return { contentHint, degradationPreference: ( degradation === 'default' ? 'balanced' : degradation ) as RTCDegradationPreference };
+}
 
-    return { contentHint: codec === 'vp9' || codec === 'av1' ? SCREEN_CONTENT_HINT_SVC : SCREEN_CONTENT_HINT, degradationPreference: SCREEN_DEGRADATION };
+/** How a direct call's screen is sent: for a video played on it, as a room's, or marked detail, its resolution kept. */
+export function directScreenMode( forVideo: boolean ): ScreenVideoMode {
+    return forVideo
+        ? { contentHint: SCREEN_CONTENT_HINT, degradationPreference: SCREEN_DEGRADATION_VIDEO }
+        : { contentHint: DIRECT_SCREEN_CONTENT_HINT, degradationPreference: SCREEN_DEGRADATION };
 }
 
 /** A shared screen's track as the mesh's room client has it (its LocalVideoTrack). */
 export interface ScreenShareTrack {
+    setMeshScreenEncoding?( encoding: { maxBitrate: number, maxFramerate: number } ): Promise<void>;
+    applyMeshCaps?(): Promise<void>;
     mediaStreamTrack: MediaStreamTrack;
     setDegradationPreference( preference: RTCDegradationPreference ): Promise<void> | void;
 }
@@ -1186,6 +1428,119 @@ export async function applyScreenVideoMode( track: ScreenShareTrack, options: { 
  * The pixel density a receiver asks layers by (adaptive stream): the screen's, at most 1.5. At 2 or 3 (a Retina
  * screen, a phone) a tile asked for twice its size or more, the larger layer for every tile in a grid.
  */
-export function roomPixelDensity( devicePixelRatio: number | undefined ): number {
-    return Math.min( 1.5, Math.max( 1, Number( devicePixelRatio ) || 1 ) );
+export function roomPixelDensity( devicePixelRatio: number | undefined, settings?: CallSettings | null ): number {
+    return Math.min( settingNumber( settings, 'view.pixelDensityMax', 1.5 ), Math.max( 1, Number( devicePixelRatio ) || 1 ) );
+}
+
+/**
+ * 1.0.53: a shared screen's sending as the node's settings say it now (screen.maxKbps, screen.fps, screen.contentHint,
+ * screen.degradation; all live): its encodings' bitrate and frame rate, its mark and its degradation preference, nothing
+ * published again. forVideo: the presenter's "Optimize for video", which keeps its own mark and frame rate.
+ */
+export async function applyScreenSettings( track: ScreenShareTrack & { sender?: RTCRtpSender | null }, settings: CallSettings | null | undefined,
+    codec: CameraCodec, forVideo = false ): Promise<void> {
+    const encoding = screenEncoding( settings );
+    try {
+        if( track.setMeshScreenEncoding ){
+            // Save the new top rate under the room's active picture step.
+            await track.setMeshScreenEncoding( encoding );
+        } else {
+            const params = track.sender?.getParameters();
+            const top = params?.encodings?.[ params.encodings.length - 1 ];
+            if( track.sender && params && top && ( top.maxBitrate !== encoding.maxBitrate || top.maxFramerate !== encoding.maxFramerate ) ){
+                top.maxBitrate = encoding.maxBitrate;
+                top.maxFramerate = encoding.maxFramerate;
+                await track.sender.setParameters( params );
+                // Older room clients can reapply their cap only after the write.
+                await track.applyMeshCaps?.();
+            }
+        }
+    } catch {
+        // it keeps what it went out with
+    }
+    await applyScreenVideoMode( track, undefined, screenVideoMode( codec, forVideo, settings ) );
+}
+
+/**
+ * 1.0.53: a call microphone's publish options from the settings (mic.kbps, mic.red, mic.dtx); 64 kbit/s, RED and DTX on without them.
+ *
+ * 1.0.86: and resend, the room client's word (@wordplus/rtc-client 1.0.27) that its node may ask the microphone again
+ * for what its upload lost, in RED too, where a node otherwise leaves a lost packet to RED's spare copy: that restores
+ * one lost alone and no run of them. What is sent again goes up the same upload, which on a narrow one was once the
+ * camera's room; a call's microphone says so because the call watches it (watchRoomMic, mic-ceiling.ts) and makes
+ * that room, bringing the microphone and the picture down on a line too narrow for both. Measured 10 Nov 2026 with
+ * that watch on: a line that fell to 150 kbps, 0.5-1.1% of the sound made up in the jam's first 23 s unasked and none
+ * to 0.8% asked; 600 kbps losing 8 packets in 100, 0.2-0.4% unasked and none to 0.2% asked once settled. So whoever
+ * publishes with these starts that watch, as the products do.
+ */
+export function micPublish( settings?: CallSettings | null ): { maxBitrate: number, red: boolean, dtx: boolean, resend: boolean } {
+    return {
+        maxBitrate: Math.round( settingNumber( settings, 'mic.kbps', 64 ) * 1000 ),
+        red: settingFlag( settings, 'mic.red', true ),
+        dtx: settingFlag( settings, 'mic.dtx', true ),
+        resend: true
+    };
+}
+
+/** 1.0.53: a shared screen's sound (screenAudio.kbps): stereo, without DTX or RED; 128 kbit/s without settings. */
+export function screenAudioPublish( settings?: CallSettings | null ): { maxBitrate: number, forceStereo: true, dtx: false, red: false } {
+    return { maxBitrate: Math.round( settingNumber( settings, 'screenAudio.kbps', 128 ) * 1000 ), forceStereo: true, dtx: false, red: false };
+}
+
+/** 1.0.53: what a call's microphone is opened with (mic.echoCancellation, noiseSuppression, autoGainControl, voiceIsolation). */
+export function micCapture( settings?: CallSettings | null ): { echoCancellation: boolean, noiseSuppression: boolean, autoGainControl: boolean, voiceIsolation: boolean } {
+    return {
+        echoCancellation: settingFlag( settings, 'mic.echoCancellation', true ),
+        noiseSuppression: settingFlag( settings, 'mic.noiseSuppression', true ),
+        autoGainControl: settingFlag( settings, 'mic.autoGainControl', true ),
+        voiceIsolation: settingFlag( settings, 'mic.voiceIsolation', true )
+    };
+}
+
+/** 1.0.53: the size and frame rate a call's camera is opened at (camera.captureHeight, camera.captureFps): 1080p30 without settings. */
+export function cameraCapture( settings?: CallSettings | null ): { width: number, height: number, frameRate: number } {
+    const height = Math.round( settingNumber( settings, 'camera.captureHeight', 1080 ) );
+    return { width: evenOf( height * 16 / 9 ), height, frameRate: Math.round( settingNumber( settings, 'camera.captureFps', 30 ) ) };
+}
+
+/** 1.0.53: the size and frame rate a room's screen is captured at (screen.captureHeight, screen.captureFps): 1080p30 without settings. */
+export function screenCapture( settings?: CallSettings | null ): { width: number, height: number, frameRate: number } {
+    const height = Math.round( settingNumber( settings, 'screen.captureHeight', 1080 ) );
+    return { width: evenOf( height * 16 / 9 ), height, frameRate: Math.round( settingNumber( settings, 'screen.captureFps', 30 ) ) };
+}
+
+/** 1.0.53: how long a product waits on an unreachable server before it says so (connect.giveUpMs), ms; 20 s without settings. */
+export function connectGiveUpMs( settings?: CallSettings | null ): number {
+    return Math.round( settingNumber( settings, 'connect.giveUpMs', 20_000 ) );
+}
+
+/**
+ * 1.0.53: the keys whose change re-publishes a camera with the node's `applyNow` (the publish keys a camera goes out
+ * by), and a screen's. A key of another class reaches the camera by itself: live ones at once, capture ones at its next
+ * open.
+ */
+const CAMERA_PUBLISH_KEYS = /^(camera\.(codecs|codecRules|backup|ladder\.|topKbps\.|fps$|svcMode|maxHeight\.|vp9FullHdAfterCheck)|check\.|tune\.(checkMs|pass))/;
+const SCREEN_PUBLISH_KEYS = /^screen\.(codecs|simulcastFrom|lowLayer|vp8Simulcast)/;
+
+/** Whether a change of these keys (RoomEvent.MeshSettingsChanged's) is one a camera goes out by. */
+export function cameraPublishChanged( changed: readonly string[] ): boolean {
+    return changed.some( ( k ) => CAMERA_PUBLISH_KEYS.test( k ) );
+}
+
+/** Whether a change of these keys is one a screen goes out by. */
+export function screenPublishChanged( changed: readonly string[] ): boolean {
+    return changed.some( ( k ) => SCREEN_PUBLISH_KEYS.test( k ) );
+}
+
+/**
+ * When a camera re-publishes for an `applyNow` revision: a moment within spreadMs fixed by its identity (FNV-1a), so a
+ * room's cameras don't all go out again at once, and each the same moment on every revision.
+ */
+export function applyNowDelayMs( identity: string, spreadMs = 60_000 ): number {
+    let h = 0x811c9dc5;
+    for( let i = 0; i < identity.length; i++ ){
+        h ^= identity.charCodeAt( i );
+        h = Math.imul( h, 0x01000193 ) >>> 0;
+    }
+    return h % Math.max( 1, Math.round( spreadMs ) );
 }

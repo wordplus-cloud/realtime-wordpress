@@ -1,5 +1,6 @@
 import {forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent} from "react";
-import type {SharedEmoji} from "./shared.ts";
+import type {SharedEmoji} from "../../inc/shared-page.ts";
+import useEmptyMark from "../../inc/hooks/empty-mark.ts";
 
 // The chat's field where the site draws emoji in a set (the WordPlus SDK's renderer), as Better Messages' composer is:
 // one line that shows every emoji as the set's image, whether picked, typed, dropped in by the phone's keyboard or
@@ -37,7 +38,7 @@ export function fieldText( root : Node ) : string {
 
 function emojiImage( emoji : string, src : string ) : HTMLImageElement {
     const img = document.createElement( 'img' );
-    img.className = 'estream-emoji-image';
+    img.className = 'wplus-live-stream-emoji-image';
     img.src = src;
     img.alt = emoji;
     img.draggable = false;
@@ -111,6 +112,8 @@ function hasLooseEmoji( root : HTMLElement, emoji : SharedEmoji ) : boolean {
 
 export const EmojiField = forwardRef<EmojiFieldHandle, EmojiFieldProps>( function EmojiField( props, ref ){
     const box = useRef<HTMLDivElement>( null );
+    // For the placeholder, in place of :empty (the hook says why).
+    useEmptyMark( box );
     // The text the field last gave, to tell a change of the value from outside (cleared once sent) from its own.
     const last = useRef( props.value );
     const composing = useRef( false );
@@ -254,7 +257,7 @@ export const EmojiField = forwardRef<EmojiFieldHandle, EmojiFieldProps>( functio
     return (
         <div
             ref={ box }
-            className="estream-input estream-chat__editable"
+            className="wplus-live-stream-input wplus-live-stream-chat__editable"
             contentEditable
             suppressContentEditableWarning
             role="textbox"

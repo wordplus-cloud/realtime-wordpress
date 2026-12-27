@@ -1,30 +1,38 @@
 import React, { useContext, useEffect, useRef, useState } from "react";
 import {__, _x} from "../../inc/globals.ts";
-import { moderates } from "./moderation.ts";
-import DeviceSwitch from "./device-switch.tsx";
-import {
-    screenShareSupport,
-    useCameras,
-    useConfigAvailable,
-    useMicrophones,
-    useSpeakers
-} from "../../inc/calls/permissions.ts";
+import { offersHand } from "./moderation.ts";
+import DevicePanel, { ConfigureBadge, JoinPrompt, NoiseAutoNotice, useConfigureCall, useDevicesBlocked, useJoinPrompt } from "./device-panel.tsx";
+import TurnOnAskPrompt from "./ask-prompt.tsx";
+import { screenShareSupport, useConfigAvailable } from "../../inc/calls/permissions.ts";
 import {CallContext, CallContextInterface} from "./context.ts";
 import ConnectionStatus from "../parts/connection-status.tsx";
 import Tooltip from "../helpers/tooltip.tsx";
 import GroupAudioGrid from "./group-audio-grid.tsx";
 import { host } from "../../host.ts";
-import Icon, { IconName } from "../../primitives/icon.tsx";
-import CallDock from "./call-dock.tsx";
-import { AddPersonButton, AddPersonPanel } from "./add-person.tsx";
+import Icon, { IconName } from "../../primitives/icons.tsx";
+import CallDock, { DockMore } from "./call-dock.tsx";
+import { AddPersonPanel } from "./add-person.tsx";
 import usePendingActions from "../../inc/calls/pending.ts";
 import { Piece } from "../../pieces.tsx";
+import { CallViewContext, fullScreenItems } from "./call-view.tsx";
+import HostToasts from "./host-toasts.tsx";
+import { FreshHandsContext, useFreshHandsState } from "./fresh-hands.ts";
+import {
+    ModerationPanelContext, PersonPanel, RoomPanel, hostControlsItem, lockedMicItem, roomModerated, useModerationPanel,
+    useModeratorNotice,
+} from "./moderation-panels.tsx";
+import { addPersonItem } from "./people-panel.tsx";
+import { RecordingLayerView, RecordingPill } from "./recording.tsx";
+import { BanDialog } from "./ban-dialog.tsx";
+import { HideReactionsRow, ReactionsPanel, reactionsItem, reactionsOffered, RisingReactions } from "./reactions.tsx";
+import { captureItems, LocalCaptureContext, LocalCaptureNotes, LocalCapturePill } from "./capture.tsx";
 
 /**
  * A group audio call, from the CallContext: its roster (GroupAudioGrid) and its dock. The dock holds the user's own
- * controls (microphone, raised hand, the settings with the devices, leaving), Show Chat / Hide Chat where the call has
- * a chat beside it, Add Person where the call can add people, and a moderator's controls for the room (mute everyone,
- * lock it, lower every hand, participatory or broadcast), each spinning while its request is out.
+ * controls (microphone, locked while a moderator keeps it off, raised hand for someone who can't send, the settings
+ * with the devices, leaving), Participants with how many are in the call (people-panel.tsx), Show Chat / Hide Chat
+ * where the call has a chat beside it, Add Person where the call can add people, and a moderator's Host Controls, as in
+ * the video room (moderation-panels.tsx).
  */
 export default function GroupAudioCallLayout() {
     const {
@@ -53,16 +61,16 @@ export default function GroupAudioCallLayout() {
         disableCamera,
         enableMic,
         disableMic,
+        microphoneTurningOn,
         enableShareScreen,
         disableShareScreen,
-        screenForVideo,
-        setScreenForVideo,
         enableFullScreen,
         disableFullScreen,
         fullScreenAvailable,
         fullScreenEnabled,
         setFullScreenEnabled,
         connectionState,
+        uploadJammed,
         canPublish,
         adminMode,
         callInfo,
@@ -80,32 +88,61 @@ export default function GroupAudioCallLayout() {
         moderation,
         chatShown,
         chatToggle,
-        callDurationRef
+        callDurationRef,
+        turnOnAsks
     } = useContext<CallContextInterface>( CallContext );
+    const call = useContext<CallContextInterface>( CallContext );
+    // Filling the window or the screen alone (call-view.tsx): the chat beside the call is out of reach then. Not where
+    // the host's element fills them with the chat in it.
+    const view = useContext( CallViewContext );
+    const chatAway = ( view.windowed || fullScreenEnabled ) && ! view.chatInWindow;
+    // Record on This Computer, its sound alone unless a screen is shared as it starts, and Take Screenshot while a
+    // screen is shared (capture.tsx).
+    const capture = useContext( LocalCaptureContext );
 
     const [ configOpen, setConfigOpen ] = useState( false );
+    // Opened from the prompt of the join's Test Microphone, or an ask's (ask-prompt.tsx): the microphone's test runs
+    // from the start, once.
+    const [ previewOnOpen, setPreviewOnOpen ] = useState( false );
+    useEffect( () => { if ( ! configOpen ) setPreviewOnOpen( false ); }, [ configOpen ] );
+    const turnOnAsk = turnOnAsks?.received ?? null;
     const [ addOpen, setAddOpen ] = useState( false );
+    // The dock's Reactions row (reactions.tsx).
+    const [ reactionsOpen, setReactionsOpen ] = useState( false );
+    const { panel, from, setPanel, close: closePanel } = useModerationPanel();
+    const stageRef = useRef<HTMLDivElement>( null );
+    const { notice, remind } = useModeratorNotice( myMicMuted );
+    const status = statusMessage || notice;
+    // As the video call's: someone who can't send, and with `handsForAll` everyone, a moderator too (moderation.ts).
+    const handOffered = offersHand( call );
 
-    // The room's controls show a spinner while their request is out (see
-    // pending.ts); each flips its own state once the request succeeds.
+    // The user's own hand shows a spinner while its request is out (see pending.ts).
     const [ isPending, run ] = usePendingActions();
     const busy = ( key: string ) => isPending( key ) ? 1 : undefined;
     const glyph = ( key: string, name: IconName ) => isPending( key )
-        ? <Icon name="spinner" size={ 20 } className="bm-svg-animate" />
+        ? <Icon name="spinner" size={ 20 } className="wplus-svg-animate" />
+        : <Icon name={ name } size={ 20 } />;
+    // The microphone spins as they do while it turns on (turning-on.ts).
+    const micGlyph = ( name: IconName ) => microphoneTurningOn
+        ? <Icon name="spinner" size={ 20 } className="wplus-svg-animate" />
         : <Icon name={ name } size={ 20 } />;
     const controlsRef = useRef<HTMLDivElement>(null);
 
     const configAvailable = useConfigAvailable();
-    const cameraDevices = useCameras();
-    const microphoneDevices = useMicrophones();
-    const speakerDevices = useSpeakers();
+    // A mark on Configure while the browser blocks the microphone of someone who may send it: the settings say why.
+    const devicesBlocked = useDevicesBlocked( false ) && canPublish;
+    const configure = useConfigureCall();
+    const [ joinPrompt, dismissJoinPrompt, holdJoinPrompt ] = useJoinPrompt( configOpen );
+    // The tiles whose hand just went up, marked for a moderator beside the hand's toast (fresh-hands.ts).
+    const freshHands = useFreshHandsState();
 
     const localParticipant = participants.has('me') ? participants.get('me') : null;
     // Someone who only listens has no tile of their own, and sends nothing to measure: connected, they read as good.
     const quality = localParticipant ? localParticipant.quality : connectionState === 'connected' ? 'good' : 'connecting';
 
+    // Only once in the call: until then nothing has said what this side may send.
     useEffect(() => {
-        if( ! canPublish ){
+        if( connectionState === 'connected' && ! canPublish ){
             if( myCameraTrackRef.current ){
                 disableCamera();
             }
@@ -118,7 +155,7 @@ export default function GroupAudioCallLayout() {
                 disableShareScreen();
             }
         }
-    }, [ canPublish ])
+    }, [ canPublish, connectionState ])
 
     useEffect(() => {
         if( myMicMuted && myMicrophoneTrackRef.current ){
@@ -126,49 +163,71 @@ export default function GroupAudioCallLayout() {
         }
     }, [ myMicMuted ])
 
-    return (<div className="bm-group-call-container bm-call-container" style={{display: "block"}}>
+    return (<ModerationPanelContext.Provider value={ { panel, setPanel, from } }>
+        <FreshHandsContext.Provider value={ freshHands }>
+        <div ref={ stageRef } className="wplus-group-call-container wplus-call-container" style={{display: "block"}}>
         <GroupAudioGrid />
 
-        <Piece name="CallStatus" props={ { layout: 'group-audio', action, text: statusMessage, duration: callDurationRef?.current ?? 0 } }>
-            { statusMessage && <div className="bm-group-call-status" role="status" part="call-status">{ statusMessage }</div> }
+        {/* Reactions rising over the tiles (reactions.tsx). */}
+        <RisingReactions />
+
+        <Piece name="CallStatus" props={ { layout: 'group-audio', action, text: status, duration: callDurationRef?.current ?? 0 } }>
+            { status && <div className="wplus-group-call-status" role="status" part="call-status">{ status }</div> }
         </Piece>
 
-            <div ref={controlsRef} className="bm-group-call-controls-v2" part="call-controls">
-                { configOpen === true &&
-                    <div className="bm-call-settings">
-                        <DeviceSwitch label={_x('Microphone', 'Media Inputs', 'bp-better-messages')} devices={microphoneDevices} selectedDevice={selectedMicrophoneDevice} setSelectedDevice={setSelectedMicrophoneDevice} />
-                        <DeviceSwitch label={_x('Speaker', 'Media Inputs', 'bp-better-messages')} devices={speakerDevices} selectedDevice={selectedSpeakerDevice} setSelectedDevice={setSelectedSpeakerDevice} />
-                    </div>
-                }
-                { addOpen && <AddPersonPanel close={ () => setAddOpen( false ) } /> }
-                <ConnectionStatus state={connectionState} quality={quality}></ConnectionStatus>
+        {/* A raised hand and who joined, for a moderator (host-toasts.tsx). */}
+        { adminMode && <HostToasts /> }
 
-                <CallDock className="bm-group-call-controls-buttons" pinned={ 1 }>
-                    {/* Show / hide the conversation — see the video room. */}
-                    { ( chatToggle && ! fullScreenEnabled ) &&
+        {/* Joined with the microphone off, and Test Microphone (device-panel.tsx). */}
+        { turnOnAsk
+            ? <TurnOnAskPrompt video={ false } preview={ () => { setPreviewOnOpen( true ); setConfigOpen( true ); } } />
+            : joinPrompt && <JoinPrompt video={ false } preview={ () => { setPreviewOnOpen( true ); setConfigOpen( true ); } } dismiss={ dismissJoinPrompt } hold={ holdJoinPrompt } /> }
+
+        {/* The recording's notice and dialogs, and its pill in the bar, as in the video room. */}
+        <RecordingLayerView audio />
+        <LocalCaptureNotes />
+        <BanDialog />
+
+        {/* AI Noise Removal turned on by the app's default, once a call (device-panel.tsx). */}
+        <NoiseAutoNotice />
+
+            <div ref={controlsRef} className="wplus-group-call-controls-v2" part="call-controls">
+                { configOpen === true && <DevicePanel video={ false } start={ previewOnOpen ? 'microphone' : undefined } close={ () => setConfigOpen( false ) } /> }
+                { addOpen && <AddPersonPanel close={ () => setAddOpen( false ) } /> }
+                <ConnectionStatus state={connectionState} quality={quality} jammed={ !! uploadJammed }></ConnectionStatus>
+                <RecordingPill />
+                <LocalCapturePill />
+
+                <CallDock className="wplus-group-call-controls-buttons" pinned={ 1 } menu={ connectionState === 'connected' && call.reactions ? <HideReactionsRow /> : undefined }>
+                    {/* The lean dock, as in the video room: the chat beside the call and the device settings at its
+                        start, then the microphone, sharing, a hand for someone who can't send, Participants, the
+                        call's size, Host Controls, and Add Person in More whatever the room. */}
+
+                    {/* Show / hide the conversation, before the call is connected too — see the video room. */}
+                    { ( chatToggle && ! chatAway ) &&
                         <Tooltip content={ chatShown ? _x('Hide Chat', 'Call Controls', 'bp-better-messages') : _x('Show Chat', 'Call Controls', 'bp-better-messages') }>
-                            <span onClick={ () => chatToggle( ( shown: boolean ) => ! shown ) } className="bm-toggle-chat" data-active={ chatShown ? 1 : undefined }>
+                            <span onClick={ () => chatToggle( ( shown: boolean ) => ! shown ) } className="wplus-toggle-chat" data-active={ chatShown ? 1 : undefined }>
                                 <Icon name="thread" size={ 20 } />
                             </span>
                         </Tooltip>
                     }
+
+                    { ( connectionState === 'connected' && configAvailable ) &&
+                        <Tooltip content={ configure.label }>
+                            <span onClick={() => { setConfigOpen(!configOpen) }} className="wplus-configure-call" aria-label={ configure.label } aria-expanded={ configOpen } data-warning={ devicesBlocked ? 1 : undefined } data-noise={ configure.noise ? 1 : undefined }>
+                                <Icon name="settings" size={ 20 } />
+                                <ConfigureBadge noise={ configure.noise } />
+                            </span>
+                        </Tooltip>
+                    }
+
                     { connectionState === 'connected' &&
                         <>
-                            { configAvailable &&
-                                <Tooltip content={_x('Configure', 'Group Video Chat', 'bp-better-messages')}>
-                                    <span onClick={() => { setConfigOpen(!configOpen) }} className="bm-configure-call">
-                                        <Icon name="settings" size={ 20 } />
-                                    </span>
-                                </Tooltip>
-                            }
-
-                            <AddPersonButton open={ addOpen } setOpen={ setAddOpen } />
-
                             { ( canPublish && ! myMicMuted ) &&
                                 <>
                                     { myMicrophoneTrack &&
                                         <Tooltip content={_x('Disable Microphone', 'Group Video Chat', 'bp-better-messages')}>
-                                            <span onClick={disableMic} className="bm-disable-mic">
+                                            <span onClick={disableMic} className="wplus-disable-mic">
                                                 { ! iconsReverted && <Icon name="micOff" size={ 20 } />}
                                                 { iconsReverted && <Icon name="mic" size={ 20 } />}
                                             </span>
@@ -176,39 +235,20 @@ export default function GroupAudioCallLayout() {
                                     }
                                     {! myMicrophoneTrack &&
                                         <Tooltip content={_x('Enable Microphone', 'Group Video Chat', 'bp-better-messages')}>
-                                            <span onClick={enableMic} className="bm-enable-mic">
-                                                { ! iconsReverted && <Icon name="mic" size={ 20 } />}
-                                                { iconsReverted && <Icon name="micOff" size={ 20 } />}
+                                            <span onClick={enableMic} data-busy={ microphoneTurningOn ? 1 : undefined } className="wplus-enable-mic">
+                                                { micGlyph( iconsReverted ? 'micOff' : 'mic' ) }
                                             </span>
                                         </Tooltip>
                                     }
                                 </>
                             }
+                            { ( canPublish && myMicMuted ) && lockedMicItem( remind ) }
 
-                            { fullScreenAvailable &&
-                                <>
-                                    { ! fullScreenEnabled &&
-                                        <Tooltip content={_x('Switch to Full Screen Mode', 'Group Video Chat', 'bp-better-messages')}>
-                                            <span onClick={ enableFullScreen } className="bm-fs-enable">
-                                                <Icon name="maximize" size={ 20 } />
-                                            </span>
-                                        </Tooltip>
-                                    }
-                                    { fullScreenEnabled &&
-                                        <Tooltip content={_x('Exit Full Screen Mode', 'Group Video Chat', 'bp-better-messages')}>
-                                            <span onClick={ disableFullScreen } className="bm-fs-disable">
-                                                <Icon name="minimize" size={ 20 } />
-                                            </span>
-                                        </Tooltip>
-                                    }
-                                </>
-                            }
-
-                            { ( canPublish && screenShareSupport ) &&
+                            { ( canPublish && screenShareSupport && call.screenShareAllowed !== false ) &&
                                 <>
                                     { ! myScreenVideoTrack &&
                                         <Tooltip content={_x('Share Screen', 'Group Video Chat', 'bp-better-messages')}>
-                                            <span onClick={enableShareScreen} className="bm-switch-share-screen">
+                                            <span onClick={enableShareScreen} className="wplus-switch-share-screen">
                                                 <Icon name="screenShare" size={ 20 } />
                                             </span>
                                         </Tooltip>
@@ -216,132 +256,66 @@ export default function GroupAudioCallLayout() {
 
                                     { myScreenVideoTrack &&
                                         <Tooltip content={_x('Stop Screen Sharing', 'Group Video Chat', 'bp-better-messages')}>
-                                            <span onClick={disableShareScreen} className="bm-switch-share-screen" data-active="1">
+                                            <span onClick={disableShareScreen} className="wplus-switch-share-screen" data-active="1">
                                                 <Icon name="screenShareOff" size={ 20 } />
-                                            </span>
-                                        </Tooltip>
-                                    }
-
-                                    { ( myScreenVideoTrack && setScreenForVideo ) &&
-                                        <Tooltip content={_x('Optimize for video', 'Group Video Chat', 'bp-better-messages')}>
-                                            <span onClick={() => setScreenForVideo( ! screenForVideo )} className="bm-screen-for-video"
-                                                  aria-pressed={ !! screenForVideo } data-active={ screenForVideo ? "1" : undefined }>
-                                                <Icon name="play" size={ 20 } />
                                             </span>
                                         </Tooltip>
                                     }
                                 </>
                             }
 
-                            { ( callMode === 'broadcast' && ! canPublish && ! adminMode ) && <>
+                            { handOffered && <>
                                 { ! myHandRaised &&
                                     <Tooltip content={_x('Raise Hand', 'Group Audio Chat', 'bp-better-messages')}>
-                                        <span onClick={() => run( 'own-hand', raiseHand )} data-busy={ busy( 'own-hand' ) } className="bm-raise-hand">
+                                        <span onClick={() => run( 'own-hand', raiseHand )} data-busy={ busy( 'own-hand' ) } className="wplus-raise-hand">
                                             { glyph( 'own-hand', 'raisehand' ) }
                                         </span>
                                     </Tooltip>
                                 }
                                 { myHandRaised &&
                                     <Tooltip content={_x('Lower Hand', 'Group Audio Chat', 'bp-better-messages')}>
-                                        <span onClick={() => run( 'own-hand', raiseHand )} data-busy={ busy( 'own-hand' ) } className="bm-lower-hand bm-hand-active">
+                                        <span onClick={() => run( 'own-hand', raiseHand )} data-busy={ busy( 'own-hand' ) } className="wplus-lower-hand wplus-hand-active">
                                             { glyph( 'own-hand', 'raisehand' ) }
                                         </span>
                                     </Tooltip>
                                 }
                             </> }
 
-                            { adminMode &&
-                                <>
-                                    {/* One button on `roomMuted` — see the same
-                                        toggle in the video room. Muting
-                                        everyone is a rule the room keeps and
-                                        the join route reports it, so there is
-                                        no reason to draw the pair and no way
-                                        left for a moderator to be stuck with
-                                        the wrong half of it. */}
-                                    { ! roomMuted && moderates( moderation, 'mute_all' ) &&
-                                        <Tooltip content={_x('Mute All', 'Group Audio Chat', 'bp-better-messages')}>
-                                            <span onClick={() => run( 'room-mute', async () => {
-                                                try {
-                                                    await moderate({ act: 'mute_all', type: callInfo.type });
-                                                    setRoomMuted(true);
-                                                } catch (e) { host().showError(e); }
-                                            } )} data-busy={ busy( 'room-mute' ) } className="bm-mute-all">
-                                                { glyph( 'room-mute', 'micOff' ) }
-                                            </span>
-                                        </Tooltip>
-                                    }
-                                    { roomMuted && moderates( moderation, 'unmute_all' ) &&
-                                        <Tooltip content={_x('Unmute All', 'Group Audio Chat', 'bp-better-messages')}>
-                                            <span onClick={() => run( 'room-mute', async () => {
-                                                try {
-                                                    await moderate({ act: 'unmute_all', type: callInfo.type });
-                                                    setRoomMuted(false);
-                                                } catch (e) { host().showError(e); }
-                                            } )} data-busy={ busy( 'room-mute' ) } className="bm-unmute-all">
-                                                { glyph( 'room-mute', 'mic' ) }
-                                            </span>
-                                        </Tooltip>
-                                    }
+                            {/* An emoji to everyone in the call, listeners too (reactions.tsx). */}
+                            { reactionsOffered( call ) && reactionsItem( reactionsOpen, () => setReactionsOpen( ! reactionsOpen ) ) }
 
-                                    { ! roomLocked && moderates( moderation, 'lock_room' ) &&
-                                        <Tooltip content={_x('Lock Room', 'Group Audio Chat', 'bp-better-messages')}>
-                                            <span onClick={() => run( 'room-lock', async () => {
-                                                try {
-                                                    await moderate({ act: 'lock_room', type: callInfo.type });
-                                                    setRoomLocked(true);
-                                                } catch (e) { host().showError(e); }
-                                            } )} data-busy={ busy( 'room-lock' ) } className="bm-lock-room">
-                                                { glyph( 'room-lock', 'lockOpen' ) }
-                                            </span>
-                                        </Tooltip>
-                                    }
-                                    { roomLocked && moderates( moderation, 'unlock_room' ) &&
-                                        <Tooltip content={_x('Unlock Room', 'Group Audio Chat', 'bp-better-messages')}>
-                                            <span onClick={() => run( 'room-lock', async () => {
-                                                try {
-                                                    await moderate({ act: 'unlock_room', type: callInfo.type });
-                                                    setRoomLocked(false);
-                                                } catch (e) { host().showError(e); }
-                                            } )} data-busy={ busy( 'room-lock' ) } className="bm-unlock-room">
-                                                { glyph( 'room-lock', 'lock' ) }
-                                            </span>
-                                        </Tooltip>
-                                    }
+                            {/* No Participants: the roster is the list of everyone. Add Person, where the call can add
+                                people, is in More, as in a call between two. */}
+                            <DockMore>{ addPersonItem( call, addOpen, () => setAddOpen( ! addOpen ) ) }</DockMore>
 
-                                    { callMode === 'broadcast' && Array.from(participants.values()).some(p => p.handRaised) &&
-                                        <Tooltip content={_x('Lower All Hands', 'Group Audio Chat', 'bp-better-messages')}>
-                                            <span onClick={() => run( 'hands', lowerAllHands )} data-busy={ busy( 'hands' ) } className="bm-lower-all-hands">
-                                                { glyph( 'hands', 'raisehand' ) }
-                                            </span>
-                                        </Tooltip>
-                                    }
+                            {/* Expand to the window, then the whole screen (call-view.tsx). */}
+                            { fullScreenItems( call, view ) }
 
-                                    { callMode === 'participatory' &&
-                                        <Tooltip content={_x('Switch to Broadcast Mode', 'Group Audio Chat', 'bp-better-messages')}>
-                                            <span onClick={() => run( 'mode', () => setCallMode('broadcast') )} data-busy={ busy( 'mode' ) } className="bm-set-broadcast-mode">
-                                                { glyph( 'mode', 'megaphone' ) }
-                                            </span>
-                                        </Tooltip>
-                                    }
-                                    { callMode === 'broadcast' &&
-                                        <Tooltip content={_x('Switch to Participatory Mode', 'Group Audio Chat', 'bp-better-messages')}>
-                                            <span onClick={() => run( 'mode', () => setCallMode('participatory') )} data-busy={ busy( 'mode' ) } className="bm-set-participatory-mode">
-                                                { glyph( 'mode', 'users' ) }
-                                            </span>
-                                        </Tooltip>
-                                    }
-                                </>
+                            {/* Record on This Computer and Take Screenshot, in More (capture.tsx). */}
+                            { captureItems( capture ) }
+
+                            {/* The room's rules in one panel — see the video room. */}
+                            { ( adminMode && roomModerated( moderation, call.recording ) ) &&
+                                hostControlsItem( panel === 'room', roomMuted || roomLocked || callMode === 'broadcast', () => setPanel( panel === 'room' ? null : 'room' ) )
                             }
                         </>
                     }
                     <Tooltip content={_x('Exit Chat', 'Group Audio Chat', 'bp-better-messages')}>
-                        <span onClick={ () => endCall() } className="bm-exit-room">
+                        <span onClick={ () => endCall() } className="wplus-exit-room">
                             <Icon name="logout" size={ 20 } />
                         </span>
                     </Tooltip>
                 </CallDock>
             </div>
+
+            {/* The emoji of the dock's Reactions, at its button (reactions.tsx). */}
+            { ( reactionsOpen && connectionState === 'connected' && reactionsOffered( call ) ) && <ReactionsPanel stage={ stageRef } close={ () => setReactionsOpen( false ) } /> }
+
+            {/* The moderator's menus, at the button that opened them (moderation-panels.tsx). */}
+            { ( adminMode && panel === 'room' ) && <RoomPanel stage={ stageRef } close={ closePanel } /> }
+            { ( adminMode && panel !== null && panel !== 'room' ) && <PersonPanel key={ panel + from } stage={ stageRef } tileKey={ panel } type="audio" from="tile" close={ closePanel } /> }
         </div>
+        </FreshHandsContext.Provider>
+    </ModerationPanelContext.Provider>
     )
 }

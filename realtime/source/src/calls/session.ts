@@ -1,11 +1,14 @@
 import {P2PPeer} from "./peer.js";
 import {RemoteMediaTrack} from "./remote-track.js";
 import {P2PSignaling} from "./signaling.js";
-import {isSealedSignal, SignalCipher} from "./cipher.js";
-import {forgetBroken, markBroken, probeCodecCaps} from "./codecs.js";
-import {browserLabel, platformLabel} from "./platform.js";
+import {fromBase64, isSealedSignal, SignalCipher, toBase64} from "./cipher.js";
+import {forgetBroken, hardwareFamilies, markBroken, probeCodecCaps} from "./codecs.js";
+import {appLabel, browserLabel, deviceKind, networkEstimate, networkType, platformLabel} from "./platform.js";
+import {VERSION} from "../version.js";
 import type {CallId, CallTransport} from "./transport.js";
 import {callUserOf, type CallUser} from "./users.js";
+import {CallHealthWatch} from "./health.js";
+import type {QualityReading} from "./quality.js";
 import {
     compareStreamIds,
     IceServer,
@@ -20,6 +23,7 @@ import {
     SignalEnvelope,
     AliveAck,
     PulseAck,
+    RelayLimits,
     ViewHint,
     CodecCaps,
     CodecDirection
@@ -53,6 +57,8 @@ type SessionEvents = {
     peerLost: ( userId: CallUser ) => void;
     connection: ( state: P2PConnection ) => void;
     stats: ( stats: P2PStats ) => void;
+    // This side's own upload is jammed, or no longer (upload-jam.ts).
+    uploadJam: ( jammed: boolean ) => void;
     fallback: ( sfu: SfuHandoff ) => void;
     ended: ( reason: string ) => void;
     playbackBlocked: () => void;
@@ -61,6 +67,8 @@ type SessionEvents = {
     // the container answers by opening the device again.
     peerSilent: ( source: 'microphone' | 'camera' ) => void;
     reacquire: ( source: 'microphone' | 'camera' ) => void;
+    // The app's data from the other side (sendData), as it sent it: its own messages, which the session never reads.
+    data: ( payload: Uint8Array ) => void;
 };
 
 type EventName = keyof SessionEvents;
@@ -82,10 +90,48 @@ const VIDEO_SOURCES: Array<'camera' | 'screen_share'> = [ 'camera', 'screen_shar
 // session checks in this often. bm_p2p_keepalive_ms shortens it for tests.
 const KEEPALIVE_MS = 60000;
 
+// While the direct path is not up, a session also checks in this often:
+// the relay answers `not_joined` to a socket other than the one it joined
+// on, and the session joins again, the relay replaying what it missed. A
+// connection that moved to another node, or came back, without the page
+// hearing of it left the relay sending the call's signals to a socket the
+// page no longer read, and nothing but this keepalive, once a minute, would
+// have said so: a callee gave its call up for the room with the offer sent
+// to its old socket (the e2e pool, 31 Oct 2026). A connected one pulses
+// every couple of seconds, which asks the same.
+const SETUP_ALIVE_MS = 5000;
+// An alive sent less than this ago makes the setup's clock skip its turn. The
+// whole of SETUP_ALIVE_MS skipped every other one: a timer that fires a
+// millisecond early by the clock found the last alive too recent, and the checks
+// came ten seconds apart.
+const SETUP_ALIVE_RECENT_MS = SETUP_ALIVE_MS - 1000;
+
+// How long a rejoin waits for the join on its way: as long as a connection that
+// moved keeps its old socket for the answers still due on it (hub.ts, retire).
+// A first join makes the call, so it takes the relay longer than a rejoin: sent
+// together, the rejoin was saved first, the first join then put the old socket
+// back, and that socket's close marked this side gone.
+const REJOIN_WAIT_MS = 3000;
+
+// How soon after the socket changed a session asks whether its rejoin took. The
+// old socket closes as the new one's join goes out, and the two reach the relay
+// about together: a close that read this side before the join was saved writes
+// it back as gone on the old socket, and until the next check the other side's
+// join hears no `ready` and what it sends waits in the relay.
+const REJOIN_CHECK_MS = 1000;
+
 // Often enough that a call which dies at four seconds has already said why,
 // rare enough that a whole call is a handful of requests.
 const TRACE_FLUSH_MS = 2000;
 const TRACE_MAX_LINES = 200;
+
+// An app's data (sendData): far over a message of its own, and a few a second,
+// as each is a signal the relay keeps in the call's log and writes a line of
+// the call's trace for.
+export const DATA_MAX_BYTES = 1024;
+const DATA_MAX_BASE64 = Math.ceil( DATA_MAX_BYTES / 3 ) * 4;
+const DATA_BURST = 8;
+const DATA_WINDOW_MS = 2000;
 
 // This side's counters to the relay every couple of seconds while the
 // direct path runs, and the other side's back; every so many of them the
@@ -157,6 +203,23 @@ function iceTransportPolicy(): RTCIceTransportPolicy {
     }
 }
 
+// A test switch that stalls this page's socket for that many milliseconds
+// from the moment its first SDP goes, as a socket that stalls just after the
+// page's first signals got out does: bm_p2p_hold_sdp = milliseconds. Its
+// codecs are out, and its offer and everything after it wait (the stall of
+// P2PSignaling.stallForTest). The caller of 31 Oct 2026 got
+// its codecs out and then nothing for sixteen seconds; its offer arrived
+// after the call had gone to the room.
+function sdpHold(): number {
+    try {
+        const ms = Number( window.localStorage.getItem( 'bm_p2p_hold_sdp' ) );
+
+        return Number.isFinite( ms ) && ms > 0 ? Math.min( ms, 60000 ) : 0;
+    } catch (e) {
+        return 0;
+    }
+}
+
 function forcedFailure(): boolean {
     try {
         return window.localStorage.getItem( 'bm_p2p_force_fail' ) === '1';
@@ -190,14 +253,23 @@ export class P2PCallSession {
     private iceServers: IceServer[] = [];
     private epoch = 0;
     private lastId: string | null = null;
+    private readonly heardIds = new Set<string>();
     private pendingSignals: SignalEnvelope[] = [];
+    // When this side's last DATA_BURST pieces of data went (sendData).
+    private dataSentAt: number[] = [];
     private remoteState: MediaState = { ...VISIBLE_DEFAULT };
     private remoteStateKnown = false;
     private quality: P2PQuality = 'unknown';
     private stateTimer: number | null = null;
     private aliveTimer: number | null = null;
+    // When the last `alive` went, and the clock that sends one every
+    // SETUP_ALIVE_MS while the direct path is not up.
+    private aliveAt = 0;
+    private setupAliveTimer: number | null = null;
     private viewTimer: number | null = null;
     private sentView: ViewHint | null = null;
+    // The heights the other side's pictures are held at, whatever this side shows (holdPictures).
+    private pictureFloor: ViewHint | null = null;
     private viewPendingSince = 0;
     private remoteWanted: ViewHint | null = null;
     private screenDegradation: RTCDegradationPreference = 'maintain-resolution';
@@ -223,14 +295,31 @@ export class P2PCallSession {
     private readonly traceStart = Date.now();
     private traceDropped = 0;
     private pulseTicks = 0;
+    // How the call is going here, told on a pulse every `qualityEvery` ms as
+    // the relay's reply asks (quality.ts); the page's and machine's part from
+    // their own events.
+    private readonly health = new CallHealthWatch();
+    // The browser's estimate of its network as the call starts: its own
+    // downloads before the call, so no measure of the call's connection, and a
+    // report that followed it would say nothing new each time it moved.
+    private readonly netQuality = networkEstimate();
+    private qualityEvery = 0;
+    private qualityAt = 0;
     // The room token the join handed over up front, so a hand-off needs no
     // round trip and no answer.
     private standby: SfuHandoff | null = null;
+    // Our servers' limits on what goes through their relay, as the last join
+    // or pulse said them: a peer built anew starts with them.
+    private relayLimits: RelayLimits | null = null;
     // Whether this side is joined on the socket it has now, and whether the
     // relay has said the other side's socket is gone: while either says a
     // restart could not reach the other side, the peer holds its escalation.
     private joinedSocket = false;
     private peerLost = false;
+    // The latest join, once the first has gone (resume).
+    private joining: Promise<boolean> | null = null;
+    // The bm_p2p_hold_sdp switch has held its one SDP (sdpHold).
+    private sdpHeld = false;
     // When the TURN credentials run out, and the renewal due before then.
     private iceExpiresAt = 0;
     private renewTimer: number | null = null;
@@ -310,7 +399,7 @@ export class P2PCallSession {
             this.reviewHold();
 
             if( this.transport.available && this.signaling.connected ){
-                void this.resume();
+                void this.resume( true );
             }
         } );
 
@@ -337,7 +426,13 @@ export class P2PCallSession {
         return this.join( false );
     }
 
-    private async join( resume: boolean ): Promise<boolean> {
+    private join( resume: boolean ): Promise<boolean> {
+        this.joining = this.joinNow( resume );
+
+        return this.joining;
+    }
+
+    private async joinNow( resume: boolean ): Promise<boolean> {
         if( this.ended ) return false;
 
         let ack;
@@ -388,6 +483,7 @@ export class P2PCallSession {
 
         this.role = ack.role ?? 'polite';
         this.standby = ack.sfu ?? null;
+        this.takeRelayLimits( ack.relay_limits );
         this.peerUserId = ( ack.peer ? callUserOf( ack.peer.user_id ) : null ) ?? this.peerUserId;
         this.joinedSocket = true;
         this.peerLost = !! ( ack.peer && ack.peer.gone );
@@ -422,7 +518,7 @@ export class P2PCallSession {
         this.sendCaps();
 
         for( const envelope of ack.replay ?? [] ){
-            this.onSignal( envelope );
+            this.onSignal( envelope, true );
         }
 
         // Joined again with the other side there lifts a hold, which starts
@@ -457,12 +553,27 @@ export class P2PCallSession {
         this.aliveTimer = window.setInterval( () => {
             void this.keepalive();
         }, keepaliveMs() );
+
+        // From the join on, ringing included: a caller whose socket moved
+        // while the other side was being rung would hear its `ready` on the
+        // socket it left (SETUP_ALIVE_MS).
+        this.setupAliveTimer = window.setInterval( () => {
+            if( this.ended || this.handedOff || ( this.peer && this.peer.isConnected ) ) return;
+            if( ! this.joinedSocket || ! this.signaling.connected || Date.now() - this.aliveAt < SETUP_ALIVE_RECENT_MS ) return;
+
+            void this.keepalive();
+        }, SETUP_ALIVE_MS );
     }
 
     private stopKeepalive(): void {
         if( this.aliveTimer !== null ){
             window.clearInterval( this.aliveTimer );
             this.aliveTimer = null;
+        }
+
+        if( this.setupAliveTimer !== null ){
+            window.clearInterval( this.setupAliveTimer );
+            this.setupAliveTimer = null;
         }
     }
 
@@ -488,10 +599,20 @@ export class P2PCallSession {
             this.sendState();
         }
 
+        // A quality reading when one is due: the window since the last one,
+        // which the peer keeps from the stats passes it makes anyway.
+        let quality: QualityReading | undefined;
+        const now = Date.now();
+
+        if( this.qualityEvery > 0 && now - this.qualityAt >= this.qualityEvery ){
+            this.qualityAt = now;
+            quality = peer.qualityReading( this.health.reading( now ) );
+        }
+
         let ack: PulseAck;
 
         try {
-            ack = await this.signaling.pulse( peer.pulseBody() );
+            ack = await this.signaling.pulse( peer.pulseBody(), quality );
         } catch (e) {
             return;
         }
@@ -504,6 +625,21 @@ export class P2PCallSession {
             return;
         }
 
+        // How often the relay wants them, every reply: a relay before them
+        // says nothing and gets none, and 0 stops them.
+        const every = typeof ack.qms === 'number' && ack.qms > 0 ? ack.qms : 0;
+
+        if( every !== this.qualityEvery ){
+            this.qualityEvery = every;
+            this.qualityAt = now;
+
+            // The page's and machine's watch only once readings are asked
+            // for: against a relay that asks none, nothing listens.
+            if( every > 0 ) this.health.start();
+            else this.health.stop();
+        }
+
+        this.takeRelayLimits( ack.relay_limits );
         peer.setPeerPulse( ack.peer ?? null );
 
         if( ack.sfu && ! ignoreFallback() ){
@@ -511,10 +647,20 @@ export class P2PCallSession {
         }
     }
 
+    // Said on the join and on every pulse's reply while there are any, so a
+    // limit set or lifted reaches a running call within a pulse, and one from a
+    // relay that says nothing of them is none.
+    private takeRelayLimits( limits: RelayLimits | undefined ): void {
+        this.relayLimits = limits ?? null;
+        this.peer?.setRelayLimits( this.relayLimits );
+    }
+
     // The reply is also how a session learns that the server lost it (join
     // again) or that the call ended while its socket was away.
     private async keepalive(): Promise<void> {
         if( this.ended || ! this.signaling.connected ) return;
+
+        this.aliveAt = Date.now();
 
         let ack: AliveAck;
 
@@ -545,10 +691,28 @@ export class P2PCallSession {
         }
     }
 
-    private async resume(): Promise<void> {
+    // `check` when the socket changed (REJOIN_CHECK_MS).
+    private async resume( check = false ): Promise<void> {
         if( this.ended || ! this.started ) return;
 
-        await this.join( true );
+        // The first join has yet to go, once the browser has said what it can
+        // do: it goes on the socket there is then. A rejoin made meanwhile went
+        // ahead of it, told the other side no codecs, and could bring the first
+        // `ready` to a peer made without them.
+        if( ! this.joining ) return;
+
+        await Promise.race( [
+            this.joining.catch( () => false ),
+            new Promise( ( resolve ) => window.setTimeout( resolve, REJOIN_WAIT_MS ) )
+        ] );
+
+        if( this.ended ) return;
+
+        const joined = await this.join( true );
+
+        if( joined && check ){
+            window.setTimeout( () => { void this.keepalive(); }, REJOIN_CHECK_MS );
+        }
     }
 
     private markPeerPresent(): void {
@@ -587,6 +751,20 @@ export class P2PCallSession {
                 if( this.peerLost ){
                     this.peerLost = false;
                     this.reviewHold();
+                }
+
+                // And it has joined, so `ready` is due, and this side may never
+                // hear it: the relay sends it to the socket each side's record
+                // names, and when one side's connection moved as the other
+                // joined, each could read the other as away and neither was
+                // told. Nothing else makes a peer, and nothing ever asks again:
+                // a caller stayed on Calling and the other side on an avatar,
+                // with both sides checking in fine (the live demos, 2026-11-06).
+                // A replay proves none of this, and until its join is answered
+                // this side doesn't know its role.
+                if( ! this.peer && this.joinedSocket && Number( message.generation ) === this.generation ){
+                    this.trace( 'the other side is heard with no ready from the relay, making the peer' );
+                    this.onReady( message );
                 }
 
                 if( message.id && message.body ){
@@ -691,8 +869,10 @@ export class P2PCallSession {
             onTrack: () => this.publishParticipant(),
             onConnection: ( state ) => this.onPeerConnection( peer, state ),
             onStats: ( stats ) => this.onPeerStats( peer, stats ),
+            onUploadJam: ( jammed ) => { if( this.peer === peer ) this.sayUploadJam( jammed ); },
             onFailed: ( reason ) => this.onPeerFailed( peer, reason ),
             refreshIceServers: () => this.refreshIceServers(),
+            signalRoundTrip: () => this.signaling.roundTrip(),
             onPlaybackBlocked: ( element ) => this.onPlaybackBlocked( element ),
             onViewChange: () => this.scheduleView(),
             onCodecBroken: ( family, direction ) => { void this.onCodecBroken( family, direction ); },
@@ -702,6 +882,9 @@ export class P2PCallSession {
         } );
 
         this.peer = peer;
+        peer.setRelayLimits( this.relayLimits );
+        // A connection made anew is judged anew.
+        this.sayUploadJam( false );
         this.sentView = null;
         this.pulseTicks = 0;
 
@@ -863,6 +1046,14 @@ export class P2PCallSession {
 
         // Sealing is asynchronous; the chain keeps the signals in the order
         // they were produced, which negotiation depends on.
+        const hold = body.kind === 'sdp' && ! this.sdpHeld ? sdpHold() : 0;
+
+        if( hold > 0 ){
+            this.sdpHeld = true;
+            this.trace( 'test switch: this side\'s socket stalls for ' + hold + 'ms from its first sdp' );
+            this.signaling.stallForTest( hold );
+        }
+
         this.outbound = this.outbound.then( async () => {
             const wire = cipher ? await cipher.seal( body ) : body;
 
@@ -887,7 +1078,9 @@ export class P2PCallSession {
         } ).catch( () => undefined );
     }
 
-    private onSignal( envelope: SignalEnvelope ): void {
+    // `late` is a signal a join's answer replays, missed while this side's
+    // connection was away: an app's data in it is dropped (sendData).
+    private onSignal( envelope: SignalEnvelope, late = false ): void {
         if( this.ended || ! envelope.body ) return;
 
         const body = envelope.body;
@@ -903,29 +1096,49 @@ export class P2PCallSession {
                     return;
                 }
 
-                this.handleSignal( { ...envelope, body: opened } );
+                this.handleSignal( { ...envelope, body: opened }, false, late );
                 return;
             }
 
-            this.handleSignal( envelope );
+            this.handleSignal( envelope, false, late );
         } ).catch( () => undefined );
     }
 
     // `replayed` is a signal this side parked itself (for a peer or a
     // generation it did not have yet) and is handing back in: its id has
     // already been taken, so the duplicate check would refuse it.
-    private handleSignal( envelope: SignalEnvelope, replayed = false ): void {
+    private handleSignal( envelope: SignalEnvelope, replayed = false, late = false ): void {
         if( this.ended || ! envelope.body || isSealedSignal( envelope.body ) ) return;
 
         if( ! replayed ){
-            if( this.lastId && compareStreamIds( envelope.id, this.lastId ) <= 0 ){
-                return;
-            }
+            // By its own id, not by the newest heard: as a connection moves, one
+            // signal can reach the old socket, unheard, and the next the new one
+            // ahead of the rejoin's answer, whose replay brings both. Anything
+            // older than the newest was taken for a repeat, and that signal was
+            // never heard at all.
+            if( this.heardIds.has( envelope.id ) ) return;
 
-            this.lastId = envelope.id;
+            this.heardIds.add( envelope.id );
+
+            if( ! this.lastId || compareStreamIds( envelope.id, this.lastId ) > 0 ){
+                this.lastId = envelope.id;
+            }
         }
 
         if( envelope.generation < this.generation ){
+            return;
+        }
+
+        // An app's data is taken as it is heard and never later: not parked
+        // for a peer or a generation this side has yet to make, and not from a
+        // join's replay, which brings what came while this side's connection
+        // was away (sendData).
+        if( envelope.body.kind === 'data' ){
+            if( ! replayed && ! late && this.peer && envelope.generation === this.generation ){
+                this.peer.heardFromPeer();
+                this.takeData( envelope.body.payload );
+            }
+
             return;
         }
 
@@ -933,6 +1146,11 @@ export class P2PCallSession {
             this.pendingSignals.push( envelope );
             return;
         }
+
+        // Any word from the other side, whatever it says, is the other side
+        // still at work on the call: a negotiation it is making is not given
+        // up on while it keeps speaking (P2PPeer.heardFromPeer).
+        this.peer.heardFromPeer();
 
         if( envelope.body.kind === 'state' ){
             this.remoteState = { ...VISIBLE_DEFAULT, ...envelope.body.state };
@@ -1014,6 +1232,16 @@ export class P2PCallSession {
 
         this.peer.setExpectInbound( expected );
         this.peer.setExpectedVideo( video );
+        // What a quality reading says this side plays: every video source of
+        // the other side's that is on and shown here. The set above stops at
+        // the first source on, so a screen shared beside a camera or a
+        // microphone is not in it, and the stall watch it feeds stays as it is.
+        this.peer.setShownVideo( new Set( VIDEO_SOURCES.filter( ( source ) => {
+            const wanted = this.sentView ? this.sentView[ source ] : undefined;
+
+            return this.remoteState[ source ] && ( wanted === undefined || wanted > 0 );
+        } ) ) );
+        this.peer.setExpectedAudio( new Set( ( [ 'microphone', 'screen_share_audio' ] as P2PSource[] ).filter( ( source ) => this.remoteState[ source ] ) ) );
     }
 
     // How big each of the other side's video sources is shown here, as the
@@ -1029,7 +1257,7 @@ export class P2PCallSession {
 
             const track = this.peer.remoteTrack( source );
 
-            view[ source ] = track ? track.wantedHeight() : 0;
+            view[ source ] = Math.max( track ? track.wantedHeight() : 0, this.pictureFloor?.[ source ] ?? 0 );
         }
 
         return view;
@@ -1102,6 +1330,15 @@ export class P2PCallSession {
         this.emit( 'connection', state );
     }
 
+    private uploadJammed = false;
+
+    private sayUploadJam( jammed: boolean ): void {
+        if( this.uploadJammed === jammed || this.ended ) return;
+
+        this.uploadJammed = jammed;
+        this.emit( 'uploadJam', jammed );
+    }
+
     private onPeerStats( peer: P2PPeer, stats: P2PStats ): void {
         if( this.peer !== peer ) return;
 
@@ -1148,6 +1385,13 @@ export class P2PCallSession {
         this.bytesSeen.sent = Math.max( this.bytesSeen.sent, stats.bytesSent );
         this.bytesSeen.recv = Math.max( this.bytesSeen.recv, stats.bytesReceived );
 
+        const red = peer.redState();
+        const app = appLabel();
+        const device = deviceKind();
+        const network = networkType();
+        const hwEnc = hardwareFamilies( this.caps, 'enc' );
+        const hwDec = hardwareFamilies( this.caps, 'dec' );
+
         const report = {
             browser: browserLabel(),
             platform: platformLabel(),
@@ -1156,13 +1400,25 @@ export class P2PCallSession {
             // record says what it was between without guessing at the
             // browser name.
             client: 'web',
+            // The rest of what a group call's client tells its node on a
+            // join: the product and this engine, each with its version, the
+            // device, the network, and what it does in hardware.
+            ...( app ? { app } : {} ),
+            lib: 'realtime-client ' + VERSION,
+            ...( device ? { device } : {} ),
+            ...( network ? { network } : {} ),
+            ...( this.netQuality ? { netQuality: this.netQuality } : {} ),
+            ...( hwEnc ? { hwEnc } : {} ),
+            ...( hwDec ? { hwDec } : {} ),
             path: ( pair.local === 'relay' || pair.remote === 'relay' ) ? 'relay' : 'direct',
             // The pair `path` summarises: a relayed leg over TLS on 443 and
             // one over plain UDP read the same otherwise.
             candidate: { local: pair.local ?? '', remote: pair.remote ?? '', protocol: pair.protocol ?? '' },
             restarts: stats.restarts,
             video: { send: codecs.videoSend ?? '', recv: codecs.videoRecv ?? '' },
-            audio: { send: codecs.audioSend ?? '', recv: codecs.audioRecv ?? '' },
+            // `red`: whether redundant audio leads the microphone's codecs
+            // each way, which its codec name never says.
+            audio: { send: codecs.audioSend ?? '', recv: codecs.audioRecv ?? '', ...( red ? { red } : {} ) },
             // Which encoder and decoder ran it, so a record says whether the
             // call cost the CPU rather than only which codec it agreed on.
             // Empty where the browser will not say — Safari never does, and
@@ -1306,8 +1562,12 @@ export class P2PCallSession {
     }
 
     // Whether a restart could reach the other side now: this side joined on
-    // the socket it has, and the relay not having said the other side's is
-    // gone. The peer holds its escalation while either is not so.
+    // the socket it has, that socket answering, and the relay not having said
+    // the other side's is gone. The peer holds its escalation while any of
+    // them is not so. A socket that says it is connected and answers nothing
+    // is as good as down for an offer, which waits in it: a restart made into
+    // one arrived half a minute late, over a connection that had come back
+    // by itself meanwhile (a call of 31 Oct 2026).
     private reviewHold(): void {
         const peer = this.peer;
 
@@ -1317,8 +1577,12 @@ export class P2PCallSession {
             this.joinedSocket = false;
         }
 
+        const stalled = this.joinedSocket ? this.signaling.stalledFor() : 0;
+
         if( ! this.joinedSocket ){
             peer.setSignalingHeld( true, 'this side\'s realtime connection is down' );
+        } else if( stalled > 0 ){
+            peer.setSignalingHeld( true, 'this side\'s realtime connection has answered nothing for ' + ( stalled / 1000 ).toFixed( 1 ) + 's' );
         } else if( this.peerLost ){
             peer.setSignalingHeld( true, 'the relay says the other side\'s connection is down' );
         } else {
@@ -1386,6 +1650,18 @@ export class P2PCallSession {
         this.emit( 'playbackBlocked' );
     }
 
+    /**
+     * The other side's pictures held at least at these heights whatever this side shows of them, a hidden tab's too,
+     * or let go (null): an app recording the call on this computer draws them where no element on the page does, as a
+     * room's held tiles are (Better Messages' inc/calls/local-capture.ts). A source the other side has off is still
+     * left out.
+     */
+    holdPictures( floor: ViewHint | null ): void {
+        this.pictureFloor = floor ? { ...floor } : null;
+        this.trace( floor ? 'pictures held at ' + VIDEO_SOURCES.map( ( source ) => source + '=' + ( floor[ source ] ?? 0 ) ).join( ' ' ) : 'pictures let go' );
+        this.scheduleView();
+    }
+
     async resumePlayback(): Promise<void> {
         const elements = Array.from( this.blockedElements );
 
@@ -1423,6 +1699,60 @@ export class P2PCallSession {
 
         this.screenDegradation = preference;
         this.peer?.setScreenDegradation( preference );
+    }
+
+    // The app's own data to the other side, which the other side's session gives its app as `data`: as a room's data
+    // does in a call there. It goes as a signal, sealed as the call's own are, so it arrives while the call's connection
+    // is being made again too. Not on a data channel of that connection: Firefox's DTLS fails for good on a write made
+    // while a restart has no candidate pair yet, and an idle channel's SCTP heartbeat was such a write. With one, the
+    // callee's connection failed for good, and the call went to the room, in 12 of 18 direct calls between Chrome and
+    // Firefox put through restarts, without one in none of 16 (2026-12-12).
+    //
+    // False when it cannot go now: before the other side is there, while this side's connection is down, past
+    // DATA_MAX_BYTES or past DATA_BURST in DATA_WINDOW_MS, and after the call ended. Nothing is kept to send later, and
+    // a join's replay of one is dropped on the other side, so a reaction is seen when it is made or not at all.
+    sendData( payload: Uint8Array ): boolean {
+        if( this.ended || ! this.peer || ! this.signaling.connected ) return false;
+        if( payload.byteLength === 0 || payload.byteLength > DATA_MAX_BYTES ) return false;
+
+        const now = Date.now();
+
+        this.dataSentAt = this.dataSentAt.filter( ( at ) => now - at < DATA_WINDOW_MS );
+
+        if( this.dataSentAt.length >= DATA_BURST ) return false;
+
+        this.dataSentAt.push( now );
+
+        const body: SignalBody = { kind: 'data', payload: toBase64( payload ) };
+        const generation = this.generation;
+        const cipher = this.cipher;
+
+        // Sealed in turn with the call's own signals, sent beside them (P2PSignaling.signalNow).
+        this.outbound = this.outbound.then( async () => {
+            const wire = cipher ? await cipher.seal( body ) : body;
+
+            if( this.ended ) return;
+
+            this.signaling.signalNow( generation, wire ).catch( () => undefined );
+        } ).catch( () => undefined );
+
+        return true;
+    }
+
+    private takeData( payload: unknown ): void {
+        if( typeof payload !== 'string' || payload.length === 0 || payload.length > DATA_MAX_BASE64 ) return;
+
+        let bytes: Uint8Array;
+
+        try {
+            bytes = fromBase64( payload );
+        } catch {
+            return;
+        }
+
+        if( bytes.byteLength > DATA_MAX_BYTES ) return;
+
+        this.emit( 'data', bytes );
     }
 
     private localState(): MediaState {
@@ -1513,6 +1843,7 @@ export class P2PCallSession {
 
     private teardown( keepListening: boolean = false ): void {
         this.ended = true;
+        this.health.stop();
 
         if( this.stopReconnectListener ){
             this.stopReconnectListener();

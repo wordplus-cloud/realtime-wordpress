@@ -128,6 +128,24 @@ function example_shop_demo_open() {
 	return $number;
 }
 
+/**
+ * A new visitor signed in as the Ann of their shop (example_shop_demo_open()), by their cookie and for the rest of this
+ * request: her user id.
+ */
+function example_shop_demo_start() {
+	$ann = example_shop_demo_open() * 100 + 34;
+	// The page's REST nonce reads the session of the cookie, which this request did not come with.
+	$keep = function ( $cookie ) {
+		$_COOKIE[ LOGGED_IN_COOKIE ] = $cookie;
+	};
+	add_action( 'set_logged_in_cookie', $keep );
+	wp_set_auth_cookie( $ann, false, is_ssl() );
+	remove_action( 'set_logged_in_cookie', $keep );
+	wp_set_current_user( $ann );
+
+	return $ann;
+}
+
 /** Shops end after a day: their option and their people go. */
 function example_shop_demo_sweep() {
 	global $wpdb;

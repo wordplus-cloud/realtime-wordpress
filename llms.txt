@@ -1,24 +1,31 @@
 # wordplus/realtime
 
-> The WordPlus realtime SDK for WordPress, on WordPlus Cloud: rooms with presence, live counts and history, events from the server and between browsers, who is online and sending to a user, for any plugin or theme. Calls between two people that ring in the browser, group calls, and the ready-made Better Messages screens. PHP declares the rooms and calls by pattern and decides who may use each. The browser part joins, sends and runs the calls.
+> The WordPlus realtime SDK for WordPress, on WordPlus Cloud: rooms with presence, live counts and history, events from the server and between browsers, who is online and sending to a user, for any plugin or theme. Calls between two people that ring in the browser and always connect, directly, through our relays (TURN on 443 and 80) or through our media servers, with no credits on any path. Group calls with a host, live streams with a chat and guests on stage, and the ready-made Better Messages screens. PHP declares the rooms, calls and streams by pattern and decides who may use each. The browser part joins, sends and runs the calls and streams.
 
 ## Docs
 
-- [Getting started](docs/getting-started.md): installing with Composer, the site's credentials, a first room and a first call
+- [Getting started](docs/getting-started.md): installing with Composer or the zip, the site's credentials, a first room and a first call
 - [Rooms](docs/rooms.md): names, owning rooms by pattern with a rule, their options, joining in the browser, history
-- [Presence](docs/presence.md): who is in a room, each member's info, visitors, live counts, who is online across the site
-- [Sending from your server](docs/sending.md): to()->emit(), to_user()->emit(), except() and tab(), batch(), in() and online(), webhooks with on()
-- [Events from the page](docs/events.md): events between browsers, acks, volatile, keeping the conversation from the webhook, the ready-made chat
-- [Calls](docs/calls.md): calls between two people, ringing, answering, the Call object, end reasons
-- [Group calls](docs/group-calls.md): group_calls(), group calls on WordPlus Cloud's media servers
-- [The call screen](docs/call-screen.md): <call-button>, <room-button>, the ring and the call window, the other ready-made parts
+- [Presence](docs/presence.md): who is in a room, each member's info, visitors, live counts, who is online across the site, <online-list> and <online-count>
+- [Sending from your server](docs/sending.md): to()->emit(), to_user()->emit(), except() and tab(), batch(), in() and online(), for_user(), usage(), webhooks with on(): room, member, user, call.ended, group.joined, group.left, stream.live, stream.ended
+- [Events from the page](docs/events.md): events between browsers, acks, volatile, keeping the conversation from the webhook, the ready-made chat <chat-room> and its attributes, a call in its chat
+- [Calls](docs/calls.md): calls between two people, the three paths, who may call whom with $side, ringing, answering, every call on the page, the Call object, adding people, end reasons
+- [Group calls](docs/group-calls.md): group_calls(), joining, the host and its controls (group.can.admin, group.moderate()), speakers and listeners, encryption, from the server, limits
+- [The call screen](docs/call-screen.md): <call-button>, <room-button>, <call-spot>, <call-screen>, the ring and the call window, its words, names and look, your own screen
+- [Live streams](docs/streams.md): streams(), <live-stream> and <stream-studio>, watching, quality and stats, going live and OBS over WHIP, guests on stage, the chat and its moderation, from the server, viewers and credits, refusals, not encrypted end to end
 - [Encryption and the site's users](docs/encryption.md): what is sealed by default, keys(), who gets which key, rotating, rt.users() and the directory of users
+- [Mobile apps](docs/mobile-apps.md): the site's own app in React Native, Swift or Kotlin on the site key, signing it in to WordPress, what does not connect (Capacitor, the Pusher keys) and why
 - [PHP reference](docs/php-reference.md): every method, route and filter
-- [JavaScript reference](docs/javascript-reference.md): wordplusRealtimeClient, wordplusRealtimeCalls, wordplusRealtimeUi
+- [JavaScript reference](docs/javascript-reference.md): wordplusRealtimeClient, wordplusRealtimeCalls (Calls, Call, GroupCall, Invite, Stream), wordplusRealtimeUi
 - [Errors](docs/errors.md): every refusal's code
-- [Limits](docs/limits.md)
+- [Limits](docs/limits.md): rooms, calls and live streams
 - [Other servers](docs/self-hosted.md)
 - [The example](docs/example.md): the API demo as a WordPress plugin, the rooms and calls of every page, running it
+
+## Use cases
+
+- [Use cases](https://docs.wordplus.cloud/use-cases/overview/): chat, who is online, support calls, consultations, meetings, classes, live streaming, each with its WordPress rules
+- [How calls and streams work](https://docs.wordplus.cloud/use-cases/how-it-works/): how a call, a group call and a live stream start, run and end
 
 ## Agent skill
 

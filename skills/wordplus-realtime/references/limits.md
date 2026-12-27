@@ -30,6 +30,20 @@
 | In a room after a hand-off, the other side | a minute to arrive |
 | The life of a calls token | 6 hours. Renewed by the page |
 | A group call | 32 people with video, 50 audio only, whether one your plugin names or one that comes from a call |
+| Credits | none: a call between two people takes none on any of its three paths, and a group call of a WordPress site none |
+
+## Live streams
+
+| | |
+|---|---|
+| The name of a stream | up to 128 characters of `A-Z a-z 0-9 - = @ , . ; :`, as a room name but without `_` |
+| Viewers | the first 50 at once, across the streams of the site, take no credits. Each one above them takes a credit a minute in Full HD from the account, only while a stream is live. [A larger picture counts for more](streams.md#viewers-and-credits) |
+| The picture of the host | up to Ultra HD, or the `quality` your rule says: `720p`, `1080p` or `1440p` |
+| The picture of a guest on stage | up to 720p |
+| A chat message | 500 characters. One a second from each person, or one each slow mode interval, those who keep the chat excepted |
+| Slow mode | up to 300 seconds between messages |
+| A timeout in the chat | from a minute to a day |
+| The life of a stream grant | 10 minutes. Renewed by the page |
 
 ## Staging copies
 
@@ -37,4 +51,4 @@ A staging copy of a site connects without using one of the subscription sites, w
 
 ## Fair use
 
-The subscription of a site covers the rooms and calls of any plugin on it, under fair use.
+The subscription of a site covers the rooms and calls of any plugin on it, under fair use, and its live streams as above. The rooms, presence and events of the site's own [mobile app](mobile-apps.md) are part of that use when it connects with the SDK. An app with a server of its own takes [WordPlus Cloud for Apps](https://www.wordplus.cloud/pricing#apps).

@@ -3,6 +3,8 @@ defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/class-realtime-rooms.php';
 require_once __DIR__ . '/class-realtime-server.php';
+// Here rather than in realtime.php: an older copy's loader may load this copy's classes, and names only its own files.
+require_once __DIR__ . '/class-realtime-cors.php';
 
 if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 	/**
@@ -56,6 +58,18 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 		/** Rooms one token names, as the server takes them. */
 		const MAX_ROOMS = 100;
 
+		/**
+		 * The site's events are pulled by WordPress's cron (pull()): each minute while a plugin handles them (on()), each
+		 * hour otherwise, which still tells the realtime server to keep them rather than send them. The cursor is the last
+		 * event pulled; a run takes a few pages.
+		 */
+		const PULL_HOOK   = 'wordplus_realtime_pull';
+		const PULL_OFTEN  = 'wordplus_realtime_minute';
+		const PULL_SELDOM = 'hourly';
+		const PULL_CURSOR = 'wordplus_realtime_inbox';
+		const PULL_LIMIT  = 500;
+		const PULL_PAGES  = 4;
+
 		/** The cloud keeps at most this many events a room, for at most 5 minutes (in days, as rules give it): history is for a page that reconnects. */
 		const MAX_HISTORY      = 1000;
 		const MAX_HISTORY_DAYS = 5 / 1440;
@@ -78,6 +92,7 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 		const CALL_AUDIENCE  = 'wordplus-realtime call';
 		const LINE_AUDIENCE  = 'wordplus-realtime line';
 		const ROOM_AUDIENCE  = 'wordplus-realtime room';
+		const LINK_AUDIENCE  = 'wordplus-realtime link';
 		const CALL_TTL       = 21600;
 		const CALL_KEY_LABEL = 'wordplus-realtime call key v1';
 
@@ -88,7 +103,7 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 		/** A stream's grant lives ten minutes, as Easy Stream's do; the page asks for another as one runs out. */
 		const STREAM_TTL = 600;
 		/** A live stream's name: a room's without an underscore, as the cloud takes it in a grant's `str`. */
-		const STREAM_NAME = '/^[A-Za-z0-9\-=@,.;:]{1,128}$/';
+		const STREAM_NAME = '/^[A-Za-z0-9\-=@,.;:]{1,128}$/D';
 
 		/** A user's identity for the realtime server: who the socket is, and their entry in the site's directory. */
 		const IDENTITY_AUDIENCE = 'wordplus-realtime identity';
@@ -131,6 +146,9 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 
 		/** @var WordPlus_Realtime_Keys|null */
 		private $keys = null;
+
+		/** @var WordPlus_Realtime_Cors|null */
+		private $cors = null;
 
 		public function __construct( $version ) {
 			$this->version     = (string) $version;
@@ -233,7 +251,7 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 		 * Live streams a plugin owns, by pattern (`show:{id}`), on a site whose plan streams: `$rule( $user_id, $params,
 		 * $name )` answers false, a role (`host`, `guest`, `viewer`) or the role with more: `info` (`name`, an https
 		 * `avatar`; the user's display name and picture by default), `chat` (`write` or `read`), `mod`, `src` (what a host
-		 * or guest may send) and `quality` (`720p` or `1080p`). `$user_id` is 0 for a visitor who isn't signed in, who may
+		 * or guest may send) and `quality` (`720p`, `1080p` or `1440p`, the most a host may choose, up to Ultra HD without it). `$user_id` is 0 for a visitor who isn't signed in, who may
 		 * only be a viewer. `$settings` are the stream's own: `stage`, `reactions`, `people` (`mods` or `all`) and `chat`
 		 * (`offline` open or closed, `links`, `fresh`), each a value or a callable of the name's parts. A page asks with
 		 * `calls.stream( name )`.
@@ -252,11 +270,14 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 		}
 
 		/**
-		 * What the realtime server tells the site by webhook, opened: the name of a browser's event a room's rule sends
-		 * here (`webhook`), `room.occupied`, `room.vacated`, `member.joined`, `member.left`, `user.online`, `user.offline`,
-		 * what people used (`call.ended`, `group.joined`, `group.left`, `stream.joined`, `stream.left`, with `seconds`
-		 * once over), or '*' for all. `$handler( $event )` gets `id`, `at`, `room`, and for an event `event`, `data`,
-		 * `from` and `event_id`, the id the pages saw.
+		 * What the realtime server tells the site, opened, as WordPress's cron pulls it (pull(), each minute once a handler
+		 * is set): the name of a browser's event a room's rule sends here (`webhook`), `room.occupied`, `room.vacated`,
+		 * `member.joined`, `member.left`, what people used (`call.ended`, `group.joined`, `group.left`, with `seconds` once
+		 * over), a live stream going live and ending (`stream.live`, `stream.ended` with `peak` and `viewer_seconds`), or
+		 * '*' for all. A site hears no `stream.joined` or `stream.left`: those are for apps, and a site's grants ask for
+		 * none; nor `user.online` or `user.offline`, which its pages hear over the socket and online() answers.
+		 * `$handler( $event )` gets `id`, `at`, `room`, and for an event `event`, `data`, `from` and `event_id`, the id the
+		 * pages saw.
 		 *
 		 * @param string   $type
 		 * @param callable $handler
@@ -265,9 +286,64 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 		public function on( $type, $handler ) {
 			if ( is_callable( $handler ) ) {
 				$this->handlers[ (string) $type ][] = $handler;
+				$this->schedule_pull();
 			}
 
 			return $this;
+		}
+
+		/** Pulled each minute while a handler waits for the site's events, else each hour (pull()). */
+		public function schedule_pull() {
+			if ( ! function_exists( 'wp_get_schedule' ) ) {
+				return;
+			}
+
+			$wanted = array() === $this->handlers ? self::PULL_SELDOM : self::PULL_OFTEN;
+			$now    = wp_get_schedule( self::PULL_HOOK );
+
+			if ( $now === $wanted ) {
+				return;
+			}
+
+			if ( false !== $now ) {
+				wp_clear_scheduled_hook( self::PULL_HOOK );
+			}
+
+			wp_schedule_event( time() + 60, $wanted, self::PULL_HOOK );
+		}
+
+		/**
+		 * The site's events since the last pull (GET wordplus/realtime/inbox), handed to the handlers on() set. A page at a
+		 * time; the cursor moves once a page's handlers are done, so a handler that failed hears that page again next run.
+		 * The realtime server keeps a site's events for a day once it pulled, and sends none to its webhook then.
+		 */
+		public function pull() {
+			$this->schedule_pull();
+
+			if ( null === $this->credentials() ) {
+				return;
+			}
+
+			$cursor = (string) get_option( self::PULL_CURSOR, '' );
+
+			for ( $page = 0; $page < self::PULL_PAGES; $page++ ) {
+				$answer = $this->signed( 'GET', 'wordplus/realtime/inbox?limit=' . self::PULL_LIMIT . ( '' === $cursor ? '' : '&after=' . rawurlencode( $cursor ) ) );
+
+				if ( is_wp_error( $answer ) || ! isset( $answer['events'], $answer['next'] ) || ! is_array( $answer['events'] ) ) {
+					return;
+				}
+
+				if ( true !== $this->hand_out( $answer['events'] ) ) {
+					return;
+				}
+
+				$cursor = (string) $answer['next'];
+				update_option( self::PULL_CURSOR, $cursor, false );
+
+				if ( empty( $answer['more'] ) ) {
+					return;
+				}
+			}
 		}
 
 		/**
@@ -304,6 +380,74 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 			return new WordPlus_Realtime_Room( $this, (string) $room );
 		}
 
+		/**
+		 * Many rooms' history at once, each after its own id: what in( $room )->history() gives for each, by room, in as
+		 * few requests as the realtime server takes (BATCH rooms a request), as a site reads its rooms each minute. A
+		 * realtime server older than the batch is asked room by room.
+		 *
+		 * @param array $asks room => array( `after`, `limit` )
+		 * @return array<string, array{events: array[], more: bool}|WP_Error>
+		 */
+		public function histories( array $asks ) {
+			$out = array();
+
+			foreach ( array_chunk( array_keys( $asks ), self::BATCH ) as $rooms ) {
+				$body = array();
+
+				foreach ( $rooms as $room ) {
+					$ask    = is_array( $asks[ $room ] ) ? $asks[ $room ] : array();
+					$body[] = array( 'room' => (string) $room ) + array_filter( array(
+						'after' => isset( $ask['after'] ) ? (string) $ask['after'] : null,
+						'limit' => isset( $ask['limit'] ) ? (int) $ask['limit'] : null,
+					), static function ( $value ) {
+						return null !== $value && '' !== $value;
+					} );
+				}
+
+				$answer = $this->signed( 'POST', 'wordplus/realtime/history/batch', array( 'rooms' => $body ) );
+
+				if ( is_wp_error( $answer ) && in_array( $answer->get_error_code(), array( 'http_404', 'not_found' ), true ) ) {
+					foreach ( $rooms as $room ) {
+						$out[ (string) $room ] = $this->in( (string) $room )->history( is_array( $asks[ $room ] ) ? $asks[ $room ] : array() );
+					}
+					continue;
+				}
+
+				foreach ( $rooms as $i => $room ) {
+					if ( is_wp_error( $answer ) ) {
+						$out[ (string) $room ] = $answer;
+						continue;
+					}
+
+					$one    = isset( $answer['rooms'][ $i ] ) && is_array( $answer['rooms'][ $i ] ) ? $answer['rooms'][ $i ] : array();
+					$events = array();
+
+					foreach ( isset( $one['events'] ) ? (array) $one['events'] : array() as $e ) {
+						if ( ! is_array( $e ) ) {
+							continue;
+						}
+
+						$event = array(
+							'id'    => (string) ( isset( $e['id'] ) ? $e['id'] : '' ),
+							'at'    => (int) ( isset( $e['at'] ) ? $e['at'] : 0 ),
+							'event' => (string) ( isset( $e['event'] ) ? $e['event'] : '' ),
+							'data'  => $this->opened( isset( $e['data'] ) ? $e['data'] : null ),
+						);
+
+						if ( isset( $e['from'] ) ) {
+							$event['from'] = (string) $e['from'];
+						}
+
+						$events[] = $event;
+					}
+
+					$out[ (string) $room ] = array( 'events' => $events, 'more' => ! empty( $one['more'] ) );
+				}
+			}
+
+			return $out;
+		}
+
 		/** Who is online across the site: has(), count(), list(), states(). */
 		public function online() {
 			return new WordPlus_Realtime_Online( $this );
@@ -336,7 +480,7 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 		}
 
 		/**
-		 * A user as the realtime server knows them: get(), disconnect(), ask(). (user() is who the request is from.)
+		 * A user as the realtime server knows them: get(), disconnect(), ask(), refresh(). (user() is who the request is from.)
 		 *
 		 * @param int|string $id
 		 * @return WordPlus_Realtime_User
@@ -410,7 +554,7 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 		 * @return mixed
 		 */
 		public function sealed_for( $user, $data, $seal = true ) {
-			if ( ! $seal || ! $this->keys()->sealing() || 1 !== preg_match( '/^-?\d{1,19}$/', (string) $user ) ) {
+			if ( ! $seal || ! $this->keys()->sealing() || 1 !== preg_match( '/^-?\d{1,19}$/D', (string) $user ) ) {
 				return $data;
 			}
 
@@ -428,7 +572,7 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 		public function tab() {
 			$tab = isset( $_SERVER['HTTP_X_REALTIME_TAB'] ) ? (string) wp_unslash( $_SERVER['HTTP_X_REALTIME_TAB'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- checked here
 
-			return 1 === preg_match( '/^[A-Za-z0-9_-]{1,64}$/', $tab ) ? $tab : '';
+			return 1 === preg_match( '/^[A-Za-z0-9_-]{1,64}$/D', $tab ) ? $tab : '';
 		}
 
 		/**
@@ -439,18 +583,45 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 		 * @return array<int, array<string, string>|WP_Error>
 		 */
 		public function batch( array $events ) {
-			$out = array();
+			$results = array();
+			$sends   = array();
+			$whose   = array();
 
-			foreach ( $events as $event ) {
-				$out[] = is_array( $event ) ? $this->emit_event( $event ) : new WP_Error( 'bad_request', 'An event is an array.' );
+			// Every event's parts in as few requests as the realtime server takes (BATCH a request), not one each, so a
+			// page's action that tells several rooms costs the site one request out.
+			foreach ( array_values( $events ) as $i => $event ) {
+				$out           = is_array( $event ) ? $this->outs_of( $event ) : new WP_Error( 'bad_request', 'An event is an array.' );
+				$results[ $i ] = is_wp_error( $out ) ? $out : array();
+
+				foreach ( is_wp_error( $out ) ? array() : $out as $part ) {
+					$sends[] = $part;
+					$whose[] = $i;
+				}
 			}
 
-			return $out;
+			foreach ( array_chunk( array_keys( $sends ), self::BATCH ) as $chunk ) {
+				$answer = $this->signed( 'POST', '/wordplus/realtime/emit/batch', array( 'events' => array_map( static function ( $n ) use ( $sends ) {
+					return $sends[ $n ];
+				}, $chunk ) ) );
+				$kept   = is_wp_error( $answer ) ? array() : array_values( isset( $answer['ids'] ) ? (array) $answer['ids'] : array() );
+
+				foreach ( $chunk as $k => $n ) {
+					$i = $whose[ $n ];
+					if ( is_wp_error( $results[ $i ] ) ) {
+						continue;
+					}
+					$results[ $i ] = is_wp_error( $answer ) ? $answer : $results[ $i ] + (array) ( isset( $kept[ $k ] ) ? $kept[ $k ] : array() );
+				}
+			}
+
+			return $results;
 		}
 
 		/**
-		 * Who the site knows on this request: the signed-in user's id, or for a visitor the negative id a plugin gives
-		 * them (`wordplus_realtime_visitor_id`, as Better Messages does for its guests), or 0 for nobody.
+		 * Who the site knows on this request: the signed-in user's id, or for a visitor a negative id, or 0 for nobody.
+		 * A visitor is the one every WordPlus plugin on the site shares, when the WordPlus SDK there keeps them
+		 * (`wordplus_visitors()`), else the one a plugin gives
+		 * (`wordplus_realtime_visitor_id`), for a site whose plugins keep their own.
 		 *
 		 * @return int
 		 */
@@ -459,6 +630,16 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 
 			if ( $user > 0 ) {
 				return $user;
+			}
+
+			$shared = function_exists( 'wordplus_visitors' ) ? wordplus_visitors() : null;
+
+			if ( null !== $shared && method_exists( $shared, 'current' ) ) {
+				$visitor = (int) $shared->current();
+
+				if ( $visitor < 0 ) {
+					return $visitor;
+				}
 			}
 
 			$visitor = (int) apply_filters( 'wordplus_realtime_visitor_id', 0 );
@@ -636,6 +817,33 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 			}
 
 			return false === $this->public_grant ? array() : array( $this->public_grant );
+		}
+
+		/**
+		 * A link token: one user's side of a link, a direct connection between two pages of a room (a data channel, which
+		 * the pages open with their offer and answer sent as the room's events), for the relay servers the realtime server
+		 * gives it (`link_ice` on the rooms' socket). The server answers only a socket that holds the room as this user, so
+		 * sign one only for a user the plugin lets into the room and only while the link is wanted: Evo Support signs one
+		 * for each side of a guiding session that is on, which sends the visitor's page over it. With the calls key, as a
+		 * call's token is.
+		 *
+		 * @param string $room    the room's name, as its own token names it
+		 * @param string $id      the link, as the plugin names it: 8 to 64 of A-Z, a-z, 0-9, _ and -
+		 * @param int    $user_id the user as user() gives them: a signed-in user, or a visitor's negative id
+		 * @return array{token?: string, exp?: int, denied?: string} `denied`: `no_user`, `bad_request`, `not_connected`
+		 */
+		public function link_token( $room, $id, $user_id ) {
+			$user_id = (int) $user_id;
+
+			if ( 0 === $user_id ) {
+				return array( 'denied' => 'no_user' );
+			}
+
+			if ( ! is_string( $room ) || ! WordPlus_Realtime_Patterns::valid_name( $room ) || ! self::valid_attempt( $id ) ) {
+				return array( 'denied' => 'bad_request' );
+			}
+
+			return $this->sign_calls( array( 'aud' => self::LINK_AUDIENCE, 'room' => $room, 'id' => $id, 'sub' => $user_id ) );
 		}
 
 		/**
@@ -898,13 +1106,13 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 		}
 
 		/**
-		 * What an emit sends: each sealed room's own copy, the others together, each user's own copy sealed with their key;
-		 * the kept events' ids by room, or a WP_Error with the realtime server's reason. to() and to_user() call it.
+		 * What an emit sends: each sealed room's own copy, the others together, each user's own copy sealed with their key,
+		 * as the realtime server takes them (`/emit` one, `/emit/batch` several), or a WP_Error for an event it would refuse.
 		 *
 		 * @param array $event `rooms`, `users`, `event`, `data`, `except`, `seal`
-		 * @return array<string, string>|WP_Error
+		 * @return array[]|WP_Error
 		 */
-		public function emit_event( array $event ) {
+		private function outs_of( array $event ) {
 			$name = isset( $event['event'] ) ? $event['event'] : null;
 
 			if ( ! is_string( $name ) || '' === $name ) {
@@ -952,7 +1160,7 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 			$plain_users = array();
 
 			foreach ( array_keys( $users ) as $user ) {
-				$label  = $sealing && 1 === preg_match( '/^-?\d{1,19}$/', (string) $user ) ? $this->keys()->user_label( (int) $user ) : '';
+				$label  = $sealing && 1 === preg_match( '/^-?\d{1,19}$/D', (string) $user ) ? $this->keys()->user_label( (int) $user ) : '';
 				$sealed = '' === $label ? null : $this->keys()->seal_json( $data, $label );
 
 				if ( null !== $sealed ) {
@@ -966,8 +1174,21 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 				$out[] = array( 'users' => $plain_users, 'event' => $name, 'data' => $data ) + $except;
 			}
 
-			if ( array() === $out ) {
-				return array();
+			return $out;
+		}
+
+		/**
+		 * Sends one event: the kept events' ids by room, or a WP_Error with the realtime server's reason. to() and
+		 * to_user() call it.
+		 *
+		 * @param array $event `rooms`, `users`, `event`, `data`, `except`, `seal`
+		 * @return array<string, string>|WP_Error
+		 */
+		public function emit_event( array $event ) {
+			$out = $this->outs_of( $event );
+
+			if ( is_wp_error( $out ) || array() === $out ) {
+				return $out;
 			}
 
 			if ( 1 === count( $out ) ) {
@@ -976,21 +1197,7 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 				return is_wp_error( $answer ) ? $answer : ( isset( $answer['ids'] ) ? (array) $answer['ids'] : array() );
 			}
 
-			$ids = array();
-
-			foreach ( array_chunk( $out, self::BATCH ) as $batch ) {
-				$answer = $this->signed( 'POST', '/wordplus/realtime/emit/batch', array( 'events' => $batch ) );
-
-				if ( is_wp_error( $answer ) ) {
-					return $answer;
-				}
-
-				foreach ( isset( $answer['ids'] ) ? (array) $answer['ids'] : array() as $kept ) {
-					$ids = $ids + (array) $kept;
-				}
-			}
-
-			return $ids;
+			return $this->batch( array( $event ) )[0];
 		}
 
 		/**
@@ -1232,7 +1439,7 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 				if ( $studio && 'view' === $attribute ) {
 					continue;
 				}
-				if ( ! preg_match( '/^[a-z][a-z-]*$/', (string) $attribute ) || false === $value || null === $value ) {
+				if ( ! preg_match( '/^[a-z][a-z-]*$/D', (string) $attribute ) || false === $value || null === $value ) {
 					continue;
 				}
 				$html .= true === $value ? ' ' . $attribute : ' ' . $attribute . '="' . esc_attr( (string) $value ) . '"';
@@ -1251,7 +1458,7 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 		public function element_prefix() {
 			$prefix = (string) apply_filters( 'wordplus_realtime_element_prefix', '' );
 
-			return preg_match( '/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/', $prefix ) ? $prefix : '';
+			return preg_match( '/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/D', $prefix ) ? $prefix : '';
 		}
 
 		/**
@@ -1309,11 +1516,14 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 		public function config() {
 			$headers  = array( 'X-WP-Nonce' => wp_create_nonce( 'wp_rest' ) );
 			$user     = (int) get_current_user_id();
+			// A nonce lasts a day at most: a signed-in user's page left open longer gets a fresh one from WordPress's own
+			// admin-ajax action, and asks again with it (the client's site.ts).
+			$nonce    = $user > 0 ? array( 'nonce' => admin_url( 'admin-ajax.php?action=rest-nonce' ) ) : array();
 			$keys     = array(
 				'endpoint' => rest_url( self::ROUTE_NAMESPACE . WordPlus_Realtime_Keys::ROUTE ),
 				'headers'  => $headers,
 				'entries'  => $user > 0 ? $this->keys()->user_entries( $user ) : array(),
-			);
+			) + $nonce;
 			$identity = $user > 0 ? $this->identity( $user ) : null;
 
 			if ( null !== $identity ) {
@@ -1328,11 +1538,11 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 				'auth'        => array(
 					'endpoint' => rest_url( self::ROUTE_NAMESPACE . self::ROUTE ),
 					'headers'  => $headers,
-				),
+				) + $nonce,
 				'calls'       => array(
 					'endpoint' => rest_url( self::ROUTE_NAMESPACE . self::CALLS_ROUTE ),
 					'headers'  => $headers,
-				),
+				) + $nonce,
 				'api'         => untrailingslashit( $this->api_server() ),
 				'rooms'       => function_exists( 'wordplus_realtime_rooms_url' ) ? wordplus_realtime_rooms_url() : '',
 				// The room client's encryption worker, for a room encrypted end to end.
@@ -1384,6 +1594,18 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 				'callback'            => array( $this, 'rest_webhook' ),
 				'permission_callback' => '__return_true',
 			) );
+
+			// The auth, calls and keys routes answer pages on the other websites plugins list (wordplus_allowed_origins).
+			$this->cors()->hook();
+		}
+
+		/** How the site's routes answer pages on other websites (WordPlus_Realtime_Cors). */
+		public function cors() {
+			if ( null === $this->cors ) {
+				$this->cors = new WordPlus_Realtime_Cors();
+			}
+
+			return $this->cors;
 		}
 
 		/**
@@ -1449,7 +1671,7 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 			$timestamp  = isset( $headers['timestamp'] ) ? (string) $headers['timestamp'] : '';
 			$signature  = isset( $headers['signature'] ) ? (string) $headers['signature'] : '';
 
-			if ( null === $activation || ( isset( $headers['site'] ) ? (string) $headers['site'] : '' ) !== (string) $activation['site_key'] || '' === $signature || 1 !== preg_match( '/^\d{1,12}$/', $timestamp ) ) {
+			if ( null === $activation || ( isset( $headers['site'] ) ? (string) $headers['site'] : '' ) !== (string) $activation['site_key'] || '' === $signature || 1 !== preg_match( '/^\d{1,12}$/D', $timestamp ) ) {
 				return new WP_Error( 'missing_signature', 'Not the realtime server.', array( 'status' => 401 ) );
 			}
 
@@ -1472,14 +1694,37 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 				return new WP_Error( 'bad_signature', 'The signature does not match.', array( 'status' => 401 ) );
 			}
 
+			// A delivery is taken once: a copy of it within its window is refused (security review 2026-12-02). It carries
+			// no id of its own, so it is known by its signature, which covers its time, path and body. The realtime server
+			// signs each try anew, with the time it sends it at, so a delivery tried again is taken. Kept for twice the
+			// window, as long as a signature can be taken from when it is first seen.
+			$seen = 'wordplus_rt_wh_' . sha1( $signature );
+
+			if ( false !== get_transient( $seen ) ) {
+				return new WP_Error( 'replayed_signature', 'This delivery was taken already.', array( 'status' => 401 ) );
+			}
+
+			set_transient( $seen, 1, 2 * self::WEBHOOK_WINDOW );
+
 			$decoded = json_decode( $raw, true );
 
 			if ( ! is_array( $decoded ) || ! isset( $decoded['events'] ) || ! is_array( $decoded['events'] ) ) {
 				return new WP_Error( 'bad_request', 'No events.', array( 'status' => 400 ) );
 			}
 
+			return $this->hand_out( $decoded['events'] );
+		}
+
+		/**
+		 * Events from the realtime server handed to the handlers on() set, as a webhook or a pull brought them: a page's
+		 * event opened and by its name, every one to '*'. True, or the WP_Error of a handler that threw.
+		 *
+		 * @param array $events
+		 * @return true|WP_Error
+		 */
+		private function hand_out( array $events ) {
 			try {
-				foreach ( $decoded['events'] as $e ) {
+				foreach ( $events as $e ) {
 					if ( ! is_array( $e ) ) {
 						continue;
 					}
@@ -1495,7 +1740,7 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 					}
 				}
 			} catch ( \Throwable $error ) {
-				self::warn( 'a webhook handler failed: ' . $error->getMessage() );
+				self::warn( 'a handler of the realtime server\'s events failed: ' . $error->getMessage() );
 
 				return new WP_Error( 'handler_failed', 'A handler failed.', array( 'status' => 500 ) );
 			}
@@ -1646,7 +1891,8 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 		/**
 		 * What a host does to someone else in the group call `$name`, from its call screen: the call's rule asked again for
 		 * the user, who must be its host (`admin`), then the act through WordPlus Cloud: `mute` their microphone, `speak`
-		 * or `listen` (permit()'s `publish`), `remove`. `array( 'done' => … )`, whether it changed anything.
+		 * or `listen` (permit()'s `publish`), `remove`, `spotlight` or `unspotlight` (spotlight()), which may name the host
+		 * themselves, and `unspotlight` no one, for everyone. `array( 'done' => … )`, whether it changed anything.
 		 *
 		 * @param mixed $name
 		 * @param mixed $act
@@ -1655,9 +1901,15 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 		 * @return array
 		 */
 		private function moderate_call( $name, $act, $target, $user_id ) {
-			$other = is_int( $target ) || ( is_string( $target ) && ctype_digit( $target ) ) ? (int) $target : 0;
+			$other      = is_int( $target ) || ( is_string( $target ) && ctype_digit( $target ) ) ? (int) $target : 0;
+			$spotlights = in_array( $act, array( 'spotlight', 'unspotlight' ), true );
+			$everyone   = 'unspotlight' === $act && null === $target;
 
-			if ( ! WordPlus_Realtime_Patterns::valid_name( $name ) || ! in_array( $act, array( 'mute', 'speak', 'listen', 'remove' ), true ) || $other <= 0 || $other === $user_id ) {
+			if ( ! WordPlus_Realtime_Patterns::valid_name( $name ) || ! in_array( $act, array( 'mute', 'speak', 'listen', 'remove', 'spotlight', 'unspotlight' ), true ) ) {
+				return array( 'denied' => 'bad_request' );
+			}
+
+			if ( ! $everyone && ( $other <= 0 || ( $other === $user_id && ! $spotlights ) ) ) {
 				return array( 'denied' => 'bad_request' );
 			}
 
@@ -1670,7 +1922,9 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 
 			$call = $this->call( $name );
 
-			if ( 'mute' === $act ) {
+			if ( $spotlights ) {
+				$done = $call->spotlight( $everyone ? null : $other, 'spotlight' === $act );
+			} elseif ( 'mute' === $act ) {
 				$done = $call->mute( $other, 'microphone' );
 			} elseif ( 'remove' === $act ) {
 				$done = $call->remove( $other );
@@ -1678,7 +1932,12 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 				$done = $call->permit( $other, array( 'publish' => 'speak' === $act ) );
 			}
 
-			return is_wp_error( $done ) ? array( 'denied' => 'server' ) : array( 'done' => (bool) $done );
+			// A fifth person in the spotlight is the host's to hear of, in the call screen's words.
+			if ( is_wp_error( $done ) ) {
+				return array( 'denied' => 'spotlight_full' === $done->get_error_code() ? 'spotlight_full' : 'server' );
+			}
+
+			return array( 'done' => (bool) $done );
 		}
 
 		/**
@@ -1982,8 +2241,8 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 			$history = null;
 			$given   = isset( $options['history'] ) ? $options['history'] : null;
 
-			if ( is_int( $given ) && $given > 0 ) {
-				$history = array( 'last' => min( $given, self::MAX_HISTORY ), 'days' => self::MAX_HISTORY_DAYS );
+			if ( ( is_int( $given ) || is_float( $given ) ) && $given > 0 ) {
+				$history = array( 'last' => min( (int) floor( $given ), self::MAX_HISTORY ), 'days' => self::MAX_HISTORY_DAYS );
 			} elseif ( is_array( $given ) && isset( $given['last'] ) && (int) $given['last'] > 0 ) {
 				$days    = isset( $given['days'] ) && is_numeric( $given['days'] ) && (float) $given['days'] > 0 ? min( (float) $given['days'], self::MAX_HISTORY_DAYS ) : self::MAX_HISTORY_DAYS;
 				$history = array( 'last' => min( (int) $given['last'], self::MAX_HISTORY ), 'days' => $days );
@@ -2001,10 +2260,13 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 				'history'  => $history,
 				'emit'     => $names( isset( $options['emit'] ) ? $options['emit'] : array() ),
 				'webhook'  => $names( isset( $options['webhook'] ) ? $options['webhook'] : array() ),
+				// room.occupied and room.vacated: null at once, false never, n seconds the vacated waits for the room to
+				// fill again, when neither is said (a page that reloads or moves to the next page of the site).
+				'occupancy' => ! array_key_exists( 'occupancy', $options ) || null === $options['occupancy'] || true === $options['occupancy'] ? null : ( false === $options['occupancy'] ? 0 : max( 0, min( 60, (int) $options['occupancy'] ) ) ),
 			);
 		}
 
-		/** A room's options as a token carries them: `p`, `c`, `h`, `e`, `w`, `ro`, only those set. */
+		/** A room's options as a token carries them: `p`, `c`, `h`, `e`, `w`, `o`, `ro`, only those set. */
 		private static function short( array $options, $read_only ) {
 			$out = array();
 
@@ -2026,6 +2288,10 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 
 			if ( '*' === $options['webhook'] || array() !== $options['webhook'] ) {
 				$out['w'] = $options['webhook'];
+			}
+
+			if ( isset( $options['occupancy'] ) ) {
+				$out['o'] = $options['occupancy'];
 			}
 
 			if ( $read_only ) {
@@ -2053,7 +2319,7 @@ if ( ! class_exists( 'WordPlus_Realtime' ) ) {
 
 		/** @param mixed $id an attempt at a call, as the page names it */
 		private static function valid_attempt( $id ) {
-			return is_string( $id ) && 1 === preg_match( '/^[A-Za-z0-9_-]{8,64}$/', $id );
+			return is_string( $id ) && 1 === preg_match( '/^[A-Za-z0-9_-]{8,64}$/D', $id );
 		}
 
 		private static function warn( $message ) {

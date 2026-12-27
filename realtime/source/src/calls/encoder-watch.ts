@@ -1,4 +1,4 @@
-import {rememberCameraCodec, rememberDroppedHardware, CAMERA_TUNE_DEFAULTS, type CameraCodec, type CameraTune} from "./room-publish.js";
+import {rememberCameraCodec, rememberDroppedHardware, settingNumber, CAMERA_TUNE_DEFAULTS, type CallSettings, type CameraCodec, type CameraTune} from "./room-publish.js";
 
 /**
  * A camera's hardware encoder that drops frames, found while it sends, so this device's next camera goes out in
@@ -18,7 +18,9 @@ import {rememberCameraCodec, rememberDroppedHardware, CAMERA_TUNE_DEFAULTS, type
  * - the camera goes out in H.264 or H.265, a layer it sends in hardware;
  * - its source gives at least HARDWARE_DROP_MIN_CAPTURED frames a second;
  * - the browser says nothing limits a layer it sends (no CPU, no bandwidth);
- * - and the hardware takes at most HARDWARE_DROP_MAX_ENCODE_MS a frame, so it isn't a slow machine;
+ * - and the hardware keeps up with its source: it takes no longer a frame than HARDWARE_DROP_MAX_ENCODE_MS, or than
+ *   HARDWARE_KEEP_UP_SHARE of the time between two of its source's frames where that is longer (hardwareSlowMs()), so
+ *   it isn't a slow machine;
  * when the layer that keeps the most encodes HARDWARE_DROP_SHARE or less of the frames its source gave in all: the whole
  * camera's taken off. A software encoder short of bits drops its own layer's frames alone (the lab's VP8 under heavy
  * grain: 720p at 2 of 15, its 360p and 180p at 15), and a dim room's camera gives fewer frames, which every layer sends.
@@ -31,8 +33,16 @@ export const HARDWARE_DROP_READINGS = 6;
 // 0.6 a second of 15, every run), which counted would find a camera that drops a little later on
 export const HARDWARE_DROP_WARMUP = 2;
 export const HARDWARE_DROP_SHARE = 0.7;
-export const HARDWARE_DROP_MIN_CAPTURED = 10;
+// A camera in a dim room gives fewer frames, and the floor was 10: an AMD PC whose camera gave 9-10 a second in the
+// dark sent 2-4 of them on every layer for 11 minutes before six readings in a row got over it (2026-11-09). At 5 a
+// second, 30 s is still 150 frames to judge.
+export const HARDWARE_DROP_MIN_CAPTURED = 5;
+// A frame's encoding at most this long counts as keeping up, whatever the source's pace; past it, only while it takes
+// no more than HARDWARE_KEEP_UP_SHARE of the time between the source's frames. The same AMD PC's 1080p took 24-26 ms
+// a frame in hardware, a quarter of the 100 ms its 10 fps camera gave it, and a fixed 25 ms left half its readings
+// out as a slow machine's.
 export const HARDWARE_DROP_MAX_ENCODE_MS = 25;
+export const HARDWARE_KEEP_UP_SHARE = 0.8;
 // a hardware layer the reading counts sends at least HARDWARE_DROP_MIN_SENT of a target of HARDWARE_DROP_MIN_TARGET or
 // more: an encoder cut off by a path that went down encodes nothing, sends nothing and reports no target (libwebrtc
 // leaves a zero one out), and names no limitation either (the P2P engine's call 50038, peer.ts), so a Wi-Fi gap of 9 s
@@ -42,6 +52,35 @@ export const HARDWARE_DROP_MIN_TARGET = 100_000;
 export const HARDWARE_DROP_MIN_SENT = 0.25;
 // a watch that follows a getter ends once it has given no live camera this long, its caller's stop missed
 export const HARDWARE_WATCH_GONE_MS = 10 * 60_000;
+
+/**
+ * 1.0.53: the watch's numbers as the node's settings give them (watch.everyMs, watch.warmups, watch.dropShare,
+ * watch.minCapturedFps, watch.maxEncodeMs, watch.minTargetKbps, watch.minSent, watch.idleEndMin), the constants above
+ * without them. Live: a watch reads them at every look.
+ */
+export interface WatchNumbers {
+    everyMs: number;
+    warmups: number;
+    dropShare: number;
+    minCaptured: number;
+    maxEncodeMs: number;
+    minTarget: number;
+    minSent: number;
+    goneMs: number;
+}
+
+export function watchNumbers( settings?: CallSettings | null ): WatchNumbers {
+    return {
+        everyMs: settingNumber( settings, 'watch.everyMs', HARDWARE_DROP_READ_MS ),
+        warmups: settingNumber( settings, 'watch.warmups', HARDWARE_DROP_WARMUP ),
+        dropShare: settingNumber( settings, 'watch.dropShare', HARDWARE_DROP_SHARE ),
+        minCaptured: settingNumber( settings, 'watch.minCapturedFps', HARDWARE_DROP_MIN_CAPTURED ),
+        maxEncodeMs: settingNumber( settings, 'watch.maxEncodeMs', HARDWARE_DROP_MAX_ENCODE_MS ),
+        minTarget: settingNumber( settings, 'watch.minTargetKbps', HARDWARE_DROP_MIN_TARGET / 1000 ) * 1000,
+        minSent: settingNumber( settings, 'watch.minSent', HARDWARE_DROP_MIN_SENT ),
+        goneMs: settingNumber( settings, 'watch.idleEndMin', HARDWARE_WATCH_GONE_MS / 60_000 ) * 60_000
+    };
+}
 
 /**
  * A camera in software that its CPU can't carry (camera-adapt.ts moves it, only on sustained evidence: a camera that's
@@ -99,19 +138,29 @@ export function cpuHeld( readings: EncoderReading[], count = CPU_HELD_READINGS, 
 export const readingsFor = ( seconds: number, readMs = HARDWARE_DROP_READ_MS ) => Math.max( 1, Math.round( seconds * 1000 / readMs ) );
 
 /**
+ * The longest a hardware encoder may take a frame and still be keeping up with a source giving `captured` frames a
+ * second: the node's maxEncodeMs (25 by default), or HARDWARE_KEEP_UP_SHARE of the time between two frames where that
+ * is longer (27 ms at 30 a second, 53 at 15, 80 at 10).
+ */
+export function hardwareSlowMs( captured: number, n: WatchNumbers = watchNumbers() ): number {
+    return captured > 0 ? Math.max( n.maxEncodeMs, HARDWARE_KEEP_UP_SHARE * 1000 / captured ) : n.maxEncodeMs;
+}
+
+/**
  * A reading of a hardware encoder that isn't held back by anything the browser names (above): the frames a second of
  * the layer it sends that keeps the most, and its source's; null for any other.
  */
-export function hardwareReading( r: EncoderReading ): { best: number, captured: number } | null {
+export function hardwareReading( r: EncoderReading, n: WatchNumbers = watchNumbers() ): { best: number, captured: number } | null {
     if( r.codec !== 'h264' && r.codec !== 'h265' ) return null;
-    if( ! ( r.captured >= HARDWARE_DROP_MIN_CAPTURED ) ) return null;
+    if( ! ( r.captured >= n.minCaptured ) ) return null;
     const sent = r.layers.filter( ( l ) => l.active );
     if( ! sent.some( ( l ) => l.hardware ) ) return null;
     // the path carries what the hardware makes: none is a path gone down, not an encoder
-    if( ! sent.some( ( l ) => l.hardware && l.target !== null && l.target >= HARDWARE_DROP_MIN_TARGET
-        && l.sentBps >= l.target * HARDWARE_DROP_MIN_SENT ) ) return null;
+    if( ! sent.some( ( l ) => l.hardware && l.target !== null && l.target >= n.minTarget
+        && l.sentBps >= l.target * n.minSent ) ) return null;
+    const slowMs = hardwareSlowMs( r.captured, n );
     if( sent.some( ( l ) => ( l.limit !== 'none' && l.limit !== '' )
-        || ( l.hardware && l.encodeMs !== null && l.encodeMs > HARDWARE_DROP_MAX_ENCODE_MS ) ) ) return null;
+        || ( l.hardware && l.encodeMs !== null && l.encodeMs > slowMs ) ) ) return null;
     return { best: Math.max( 0, ...sent.map( ( l ) => l.fps ) ), captured: r.captured };
 }
 
@@ -119,12 +168,12 @@ export function hardwareReading( r: EncoderReading ): { best: number, captured: 
  * Whether readings, the last `count` of them (HARDWARE_DROP_READINGS, 30 s), are a hardware encoder taking the whole
  * camera's frames off.
  */
-export function dropsFrames( readings: EncoderReading[], count = HARDWARE_DROP_READINGS ): boolean {
+export function dropsFrames( readings: EncoderReading[], count = HARDWARE_DROP_READINGS, n: WatchNumbers = watchNumbers() ): boolean {
     if( readings.length < count ) return false;
-    const read = readings.slice( -count ).map( hardwareReading );
+    const read = readings.slice( -count ).map( ( r ) => hardwareReading( r, n ) );
     if( read.some( ( r ) => r === null ) ) return false;
-    const kept = read.reduce( ( n, r ) => n + r!.best, 0 ), given = read.reduce( ( n, r ) => n + r!.captured, 0 );
-    return kept <= given * HARDWARE_DROP_SHARE;
+    const kept = read.reduce( ( k, r ) => k + r!.best, 0 ), given = read.reduce( ( g, r ) => g + r!.captured, 0 );
+    return kept <= given * n.dropShare;
 }
 
 // Chrome's names for its hardware encoders: VideoToolbox, MediaFoundationVideoEncodeAccelerator (AMDh264Encoder),
@@ -244,22 +293,28 @@ function pathUp( sender: RTCRtpSender ): boolean {
  * tune: the node's numbers (the policy's, room-publish.ts cameraTune()): how long a hardware encoder drops frames
  * (dropWatchS) and a software one is held back (cpuWatchS) before either counts, and the share of that time held back
  * that does (cpuShare). The built-in ones without.
+ *
+ * drops: false watches the CPU alone, for a shared screen (1.0.47): a busy screen in a Mac's VideoToolbox can read as
+ * dropped frames, and what the drops watch remembers keeps this browser's next camera out of its hardware.
  */
 export function watchCameraEncoder( sender: RTCRtpSender | ( () => RTCRtpSender | null | undefined ),
-    options: { readMs?: number, tune?: Pick<CameraTune, 'dropWatchS' | 'cpuWatchS' | 'cpuShare'>, records?: boolean, onDrops?: ( codec: CameraCodec ) => void,
-        onCpuHeld?: ( codec: CameraCodec, why: 'cpu', lines: number ) => void } = {} ): () => void {
+    options: { readMs?: number, tune?: Pick<CameraTune, 'dropWatchS' | 'cpuWatchS' | 'cpuShare'>, records?: boolean, drops?: boolean, onDrops?: ( codec: CameraCodec ) => void,
+        onCpuHeld?: ( codec: CameraCodec, why: 'cpu', lines: number ) => void,
+        /** 1.0.53: the node's settings, or what gives them now (the room's, live): the watch's numbers (watchNumbers()) */
+        settings?: CallSettings | null | ( () => CallSettings | null | undefined ) } = {} ): () => void {
     const tune = options.tune ?? CAMERA_TUNE_DEFAULTS;
-    const readMs = options.readMs ?? HARDWARE_DROP_READ_MS;
+    const numbers = () => watchNumbers( typeof options.settings === 'function' ? options.settings() : options.settings );
+    const readMs = options.readMs ?? numbers().everyMs;
     // the readings each verdict is over: 6 and 4 at the built-in 30 s and 20 s
-    const dropReadings = readingsFor( tune.dropWatchS ), cpuReadings = readingsFor( tune.cpuWatchS );
+    const dropReadings = readingsFor( tune.dropWatchS, readMs ), cpuReadings = readingsFor( tune.cpuWatchS, readMs );
     const follows = typeof sender === 'function';
     const current = follows ? sender : () => sender;
-    let counts: EncoderCounts | null = null, busy = false, stopped = false, warmup = HARDWARE_DROP_WARMUP;
+    let counts: EncoderCounts | null = null, busy = false, stopped = false, warmup = numbers().warmups;
     let watched: RTCRtpSender | null = null, goneSince = 0;
     const last: EncoderReading[] = [];
     const over = () => {
         counts = null;
-        warmup = HARDWARE_DROP_WARMUP;
+        warmup = numbers().warmups;
         last.length = 0;
     };
     const stop = () => {
@@ -277,7 +332,7 @@ export function watchCameraEncoder( sender: RTCRtpSender | ( () => RTCRtpSender 
         if( ! now || ! track || track.readyState === 'ended' ){
             if( ! follows ) return stop();
             goneSince ||= Date.now();
-            if( Date.now() - goneSince >= HARDWARE_WATCH_GONE_MS ) return stop();
+            if( Date.now() - goneSince >= numbers().goneMs ) return stop();
             return over();
         }
         goneSince = 0;
@@ -300,8 +355,9 @@ export function watchCameraEncoder( sender: RTCRtpSender | ( () => RTCRtpSender 
             if( last.length > Math.max( dropReadings, cpuReadings ) ) last.shift();
             const codec = read.reading.codec;
             if( ! codec ) return;
-            if( dropsFrames( last, dropReadings ) ){
-                const kept = last.slice( -dropReadings ).map( hardwareReading );
+            const n = numbers();
+            if( options.drops !== false && dropsFrames( last, dropReadings, n ) ){
+                const kept = last.slice( -dropReadings ).map( ( r ) => hardwareReading( r, n ) );
                 const given = kept.reduce( ( n, r ) => n + ( r?.captured ?? 0 ), 0 );
                 rememberDroppedHardware( codec, Date.now(), options.records ? { sentShare: given > 0 ? kept.reduce( ( n, r ) => n + ( r?.best ?? 0 ), 0 ) / given : null } : null );
                 stop();

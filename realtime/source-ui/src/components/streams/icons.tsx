@@ -39,6 +39,7 @@ const ICONS = {
     people: <><circle { ...S } cx="9" cy="8" r="3.5" /><path { ...S } d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5" /></>,
     more: <><circle { ...F } cx="5" cy="12" r="1.8" /><circle { ...F } cx="12" cy="12" r="1.8" /><circle { ...F } cx="19" cy="12" r="1.8" /></>,
     close: <path { ...S } d="m6 6 12 12M18 6 6 18" />,
+    plus: <path { ...S } d="M12 5v14M5 12h14" />,
     smile: <><circle { ...S } cx="12" cy="12" r="9" /><path { ...S } d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5v.01M15 9.5v.01" /></>,
     send: <path { ...S } d="M4 12 20 4l-4.5 16-3.5-6.5z" />,
     pin: <path { ...S } d="M9 4h6M10 4v5.5L7 13h10l-3-3.5V4M12 13v7" />,
@@ -56,15 +57,24 @@ const ICONS = {
     'arrow-left': <path { ...S } d="M19 12H5M11 6l-6 6 6 6" />,
     external: <path { ...S } d="M14 4h6v6M20 4l-9 9M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10" />,
     settings: <><circle { ...S } cx="12" cy="12" r="3" /><path { ...S } d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></>,
+    // Two coins, one over the other: what the stream costs.
+    coins: <><circle { ...S } cx="9" cy="9" r="6" /><path { ...S } d="M17.7 10.4a6 6 0 1 1-7.3 7.3M7.8 7H9v4.5" /></>,
     // A line rising to its high: the most watching at once.
-    peak: <path { ...S } d="M3 17l5.5-5.5 4 4L21 7M15 7h6v6" />
+    peak: <path { ...S } d="M3 17l5.5-5.5 4 4L21 7M15 7h6v6" />,
+    // A ring round a dot: recording.
+    record: <><circle { ...S } cx="12" cy="12" r="9" /><circle { ...F } cx="12" cy="12" r="4.5" /></>,
+    // A laptop with the dot on its screen: recording on this computer.
+    'record-local': <><rect { ...S } x="4" y="4.5" width="16" height="11" rx="1.5" /><path { ...S } d="M2 19.5h20" /><circle { ...F } cx="12" cy="10" r="3" /></>,
+    // A picture's corners round a lens: a screenshot.
+    screenshot: <><path { ...S } d="M3.5 8V5.5a2 2 0 0 1 2-2H8M16 3.5h2.5a2 2 0 0 1 2 2V8M20.5 16v2.5a2 2 0 0 1-2 2H16M8 20.5H5.5a2 2 0 0 1-2-2V16" /><circle { ...S } cx="12" cy="12" r="3.5" /></>,
+    play: <path { ...F } d="M8 5.5v13a1 1 0 0 0 1.5.9l10.4-6.5a1 1 0 0 0 0-1.8L9.5 4.6A1 1 0 0 0 8 5.5z" />
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof ICONS;
 
 export function Icon( props : { name : IconName, className? : string } ){
     return (
-        <svg className={ 'estream-icon' + ( props.className ? ' ' + props.className : '' ) } viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
+        <svg className={ 'wplus-live-stream-icon' + ( props.className ? ' ' + props.className : '' ) } viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
             { ICONS[ props.name ] }
         </svg>
     );

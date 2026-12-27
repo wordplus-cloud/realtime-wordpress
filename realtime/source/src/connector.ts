@@ -56,6 +56,11 @@ export interface ConnectorOptions {
     doc?: Pick<Document, 'addEventListener' | 'removeEventListener'> | null;
     /** socket.io's options for every connection. WebSocket only by default, as every product had it. */
     options?: Partial<ManagerOptions>;
+    /**
+     * False: its connections go through the realtime server's own name alone, never to a node directly, and keep no
+     * node (hub.ts). True by default, a page on another website included (embedded.ts).
+     */
+    direct?: boolean;
     /** Stand-ins for tests. */
     manager?: ManagerFactory;
     random?: () => number;
@@ -108,6 +113,7 @@ export class Connector implements ConnectorApi {
                 store: this.options.store?.() ?? null,
                 doc: this.options.doc ?? null,
                 options: { transports: ['websocket'], ...this.options.options },
+                direct: this.options.direct !== false,
                 manager: this.options.manager,
                 random: this.options.random,
             });

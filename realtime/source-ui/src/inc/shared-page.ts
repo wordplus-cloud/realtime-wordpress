@@ -1,5 +1,6 @@
 // What every WordPlus plugin on the page shares, from the WordPlus SDK's scripts, which the WordPress plugin loads
-// before the player: the tooltips' floater (window.wordplusTooltips) and the menus' placement (window.wordplusMenus),
+// before the player (and the call screens, whose reactions take the picker and the emoji: so here, out of streams/,
+// which their script never takes in):the tooltips' floater (window.wordplusTooltips) and the menus' placement (window.wordplusMenus),
 // taken only where the browser has popovers, which put them in the top layer, over the player in full screen too;
 // the emoji picker (window.wordplusPickers), where the page has its configuration; and the emoji drawn in the site's
 // set (window.wordplusEmoji). Elsewhere (an older browser, or a page without the SDK, as the script-tag embed off
@@ -70,6 +71,11 @@ export const sharedTooltips = () : SharedTooltips | null => popovers() ? page().
 export const sharedMenus = () : SharedMenus | null => popovers() ? page().wordplusMenus ?? null : null;
 
 export const sharedPickers = () : SharedPickers | null => page().wordplusPickersConfig ? page().wordplusPickers ?? null : null;
+
+// The tag of the element the site's picker is drawn in, outside whatever opened it: the SDK's own name on every page.
+// Put together so an app that builds the package under its own names (Better Messages turns `wplus-` into `bm-`,
+// webpack-realtime-ui.js there) does not rename it to an element no page has.
+export const SHARED_PICKERS_TAG = [ 'wplus', 'pickers' ].join( '-' );
 
 export const sharedEmoji = () : SharedEmoji | null => {
     const emoji = page().wordplusEmoji;

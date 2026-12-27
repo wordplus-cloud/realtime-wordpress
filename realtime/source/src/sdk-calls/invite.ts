@@ -6,6 +6,7 @@
  */
 import { Listeners, type Listener } from '../channel.js';
 import type { CallUser } from '../calls/users.js';
+import { RealtimeError } from '../errors.js';
 
 /** How a ring into a group call stands: still ringing, or how it ended. */
 export type InviteState = 'ringing' | 'answered' | 'rejected' | 'busy' | 'no_answer' | 'cancelled';
@@ -47,7 +48,7 @@ export class Invite {
     /** Calls it off while it rings: from the page that rang only. */
     cancel(): Promise<void> {
         if (this.state !== 'ringing') return Promise.resolve();
-        if (!this.canceller) return Promise.reject(Object.assign(new Error('forbidden'), { code: 'forbidden' }));
+        if (!this.canceller) return Promise.reject(new RealtimeError('forbidden'));
         return this.canceller();
     }
 

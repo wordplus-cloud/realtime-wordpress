@@ -32,10 +32,17 @@ import { SfuReporter } from '../calls/sfu-report.js';
 import { randomId, type MediaState, type P2PQuality, type P2PStats, type SfuHandoff } from '../calls/types.js';
 import { callUserOf, type CallUser } from '../calls/users.js';
 import { CallDispatcher, SdkCallTransport } from './transport.js';
-import { openRoom, GroupCall, type GroupLink, type ModerationAct, type Person, type RemoteTrack, type RoomExtras } from './group-call.js';
+import { callName } from './call-name.js';
+import { listDevices, LocalDevices, type DeviceLists, type DeviceOptions } from './devices.js';
+import { RealtimeError, type RealtimeErrorEvent } from '../errors.js';
+import {
+    actsOf, openRoom, GroupCall, type AskDevice, type CallAct, type GroupLink, type GroupRecording, type ModerationAct, type ModerationAnswer, type ModerationOptions, type Person, type RemoteTrack,
+    type RoomExtras, type RoomRules,
+} from './group-call.js';
 import { Invite, inviteState } from './invite.js';
-import { loadLiveKit, type MediaSource } from './media.js';
+import { loadRoomClient, type MediaSource } from './media.js';
 import { Stream } from './stream.js';
+import { siteRequest, type SiteRoute } from '../site.js';
 import { streamsEngine } from './streams-engine.js';
 import type { Media } from '../streams/media.js';
 
@@ -63,12 +70,20 @@ const MAY_AT_ONCE = 100;
 export type CallRequest =
     | { line: true }
     | { call: string; id: string; role: 'caller'; to: CallUser; type: CallType; group?: string; pair?: [CallUser, CallUser]; member?: string }
-    | { call: string; id: string; role: 'callee'; from: CallUser; type: CallType; group?: string; pair?: [CallUser, CallUser]; ring?: string }
+    | { call: string; id: string; role: 'callee'; from: CallUser; type: CallType; group?: string; pair?: [CallUser, CallUser]; ring?: string; member?: string }
     | { room: string; type: CallType }
     | { people: string }
     | { may: Array<{ call: string; to: CallUser }> }
-    | { moderate: string; act: ModerationAct; user: CallUser }
+    | { moderate: string; act: ModerationAct; user: CallUser | null; host?: GroupProof; minutes?: number; devices?: AskDevice[]; rules?: Partial<RoomRules> }
+    | { hand: string; up: boolean; user?: CallUser | null; host?: GroupProof; member?: GroupProof }
+    | { call: string; record: 'start' | 'stop'; recording?: string; recorder?: GroupProof }
     | { stream: string };
+
+/** What a token of the app's server gave a page to host a group call or record it, which the calls route checks. */
+export interface GroupProof {
+    until: number;
+    proof: string;
+}
 
 /** Someone the page's user may add to a call, as the site lists them. */
 export interface CallPerson {
@@ -97,6 +112,16 @@ export interface CallGrant {
     may?: boolean[];
     /** For `moderate`: whether the act changed anything. */
     done?: boolean;
+    /** For `record`: the group call's recording started, or being stopped. */
+    recording?: { id: string; state: string };
+    /** For `room`: whether the group call's rule lets the user record it. */
+    record?: boolean;
+    /** For `room`: the acts the app's server package takes (CallAct); none from a package before them, which offers today's five. */
+    acts?: string[];
+    /** For `moderate` with `ask`: the ask's id, which the answer names. */
+    id?: string;
+    /** For `moderate` with `rules`: the room's rules now. */
+    rules?: Partial<RoomRules>;
     denied?: string;
 }
 
@@ -111,7 +136,7 @@ interface GroupOf {
 
 export interface CallsOptions {
     /** The site's calls route and its headers (the PHP package's `wordplus/v1/realtime/calls`). By default, beside the rooms' auth route. */
-    calls?: { endpoint: string; headers?: Record<string, string> };
+    calls?: SiteRoute;
     /** Or a function that signs, in the route's place. */
     authorize?: (request: CallRequest) => Promise<CallGrant>;
     /** The rooms script (the mesh's room client), which the PHP package names. */
@@ -124,10 +149,23 @@ export interface CallsOptions {
     api?: string;
     /** Hold the page's line, so its user's calls ring here. Yes by default; a page without a signed-in user has none. */
     ring?: boolean;
+    /**
+     * The page's line, signed with the page (the PHP package's authorize_call() with `line`), so the page holds it with
+     * no request to the calls route. Asked for there as it runs out, as always.
+     */
+    line?: { token: string; exp: number };
 }
 
 const nowS = () => Math.floor(Date.now() / 1000);
-const refused = (code: string) => Object.assign(new Error(code), { code });
+const refused = (code: string) => new RealtimeError(code);
+
+/** What the page's calls' events give their listeners. */
+export interface CallsEvents {
+    incoming: [incoming: Incoming];
+    call: [call: Call];
+    group: [group: GroupCall];
+    error: [error: RealtimeErrorEvent];
+}
 
 const instances = new WeakMap<Rooms, Calls>();
 
@@ -161,6 +199,8 @@ export class Calls {
         this.ride = rt.rideFor((via) => this.holdLine(via));
         this.dispatcher = new CallDispatcher(this.ride.socket);
         this.ringOn = options.ring !== false;
+        const given = options.line;
+        if (given?.token && Number(given.exp) - nowS() >= 60) this.line = { user: null, token: given.token, exp: Number(given.exp) };
 
         this.ride.socket.on('line', (m: any) => this.onLine(m));
         // A connect after a drop, and a move to another node: each call joins on the socket the page has now.
@@ -179,12 +219,14 @@ export class Calls {
      * `error` ({ code }). `call` and `group` hear the calls a call screen makes too, so a page can keep to its own rules,
      * such as how long a call may last.
      */
-    on(event: 'incoming' | 'call' | 'group' | 'error', fn: Listener): this {
+    on<K extends keyof CallsEvents>(event: K, fn: (...args: CallsEvents[K]) => void): this;
+    on(event: keyof CallsEvents, fn: Listener): this {
         this.listeners.on(event, fn);
         return this;
     }
 
-    off(event: 'incoming' | 'call' | 'group' | 'error', fn?: Listener): this {
+    off<K extends keyof CallsEvents>(event: K, fn?: (...args: CallsEvents[K]) => void): this;
+    off(event: keyof CallsEvents, fn?: Listener): this {
         this.listeners.off(event, fn);
         return this;
     }
@@ -194,8 +236,18 @@ export class Calls {
         return [...this.ringing.values()];
     }
 
-    /** Calls `to` (a user id) about `name`, a call the plugin owns: rings their every open tab. Rejects with its `code`. */
-    async start(name: string, options: { to: CallUser; type?: CallType }): Promise<Call> {
+    /** The cameras, microphones and speakers this browser has, for a choice before a call. */
+    devices(): Promise<DeviceLists> {
+        return listDevices();
+    }
+
+    /**
+     * Calls `to` (a user id) about `name`, a call the plugin owns: rings their every open tab. The name may be a template
+     * as the call buttons take it, `support:{pair}`: `{pair}` the two ids in order, `{me}`, `{id}` the one called. Rejects
+     * with its `code`.
+     */
+    async start(template: string, options: { to: CallUser; type?: CallType }): Promise<Call> {
+        const name = callName(template, this.rt.user, options.to);
         const type = options.type ?? 'video';
         const id = randomId(20);
         const request: CallRequest = { call: name, id, role: 'caller', to: options.to, type };
@@ -209,15 +261,105 @@ export class Calls {
     }
 
     /**
+     * Starts the call in a token from the app's own server (`callToken()` there), which decided that this user may make
+     * it, and rings the person it names. The calls route isn't asked. A token rings once, so each call takes a new one.
+     * Rejects with its `code`: `bad_token`, or `forbidden` for a token made for another user.
+     */
+    async startCall(token: string): Promise<Call> {
+        const made = openCallToken(token);
+        if (!made) throw refused('bad_token');
+        if (this.rt.user !== null && this.rt.user !== undefined && made.pair[0] !== callUserOf(this.rt.user)) throw refused('forbidden');
+
+        // Its proof of being in the call gets it a new token through the calls route, should the call outlast this one.
+        const request: CallRequest = { call: made.call, id: made.id, role: 'caller', to: made.to, type: made.type, member: made.member };
+        const call = new Call(this, { id: made.id, name: made.call, type: made.type, role: 'caller', peer: { user: made.to, info: null } }, request, made);
+        this.active.set(made.id, call);
+        await call.begin();
+        this.listeners.fire('call', [call], false);
+        return call;
+    }
+
+    /**
+     * A token from a route of the app's own, as `<call-button token-url>` asks for one: a GET with what is asked in its
+     * query (`?to=34&type=video`) and the headers the app's other routes take, answered with `{ token }`. Rejects with
+     * `forbidden` for a route that says no.
+     */
+    async tokenFrom(url: string, ask: Record<string, string | number>): Promise<string> {
+        const headers = (this.options.calls ?? routeBeside(this.ride.options))?.headers;
+        const query = Object.entries(ask).map(([name, value]) => name + '=' + encodeURIComponent(String(value))).join('&');
+        let res: Response;
+        try {
+            res = await fetch(url + (url.includes('?') ? '&' : '?') + query, { headers, credentials: 'same-origin' });
+        } catch {
+            throw refused('auth_failed');
+        }
+        if (res.status === 401 || res.status === 403) throw refused('forbidden');
+        const token = res.ok ? ((await res.json().catch(() => null)) as { token?: unknown } | null)?.token : null;
+        if (typeof token !== 'string' || !token) throw refused('auth_failed');
+        return token;
+    }
+
+    /**
      * A group call `name` on the mesh, encrypted end to end when its rule says so. Rejects with its `code`.
      */
     async group(name: string, options: { type?: CallType } = {}): Promise<GroupCall> {
         await this.afterOut(name);
         const grant = await this.authorize({ room: name, type: options.type ?? 'video' });
-        const place = await this.ask('room', { tab: this.ride.tab, token: grant.token });
-        if (!place?.ok) throw refused(place?.error ?? 'server');
+        return this.connectGroup(name, await this.placeInRoom(name, grant.token, grant.media_key, { mayRecord: !!grant.record, acts: grant.acts }));
+    }
 
-        const room = await this.openRoom({}, grant.media_key, undefined, (act, user) => this.moderateVia(name, act, user));
+    /**
+     * Joins the group call in a token from the app's own server (`groupCallToken()` there), which decided that this user
+     * may join and what they may do in it. The calls route isn't asked. Rejects with its `code`: `bad_token`, or `forbidden`
+     * for a token made for another user, and for one signed before its user was taken out of the call: they need a new one to
+     * come back, signed at least a second after. `banned` for someone a host banned, while the ban holds, and `locked`
+     * for a locked call they weren't in, or were removed from.
+     */
+    async joinGroupCall(token: string): Promise<GroupCall> {
+        const made = openToken(token) as { token?: unknown; room?: unknown; user?: unknown; media_key?: unknown; host?: GroupProof; recorder?: GroupProof; member?: GroupProof; acts?: unknown } | null;
+        if (!made || typeof made.token !== 'string' || typeof made.room !== 'string') throw refused('bad_token');
+        if (this.rt.user !== null && this.rt.user !== undefined && callUserOf(made.user) !== callUserOf(this.rt.user)) throw refused('forbidden');
+        return this.connectGroup(
+            made.room,
+            await this.placeInRoom(made.room, made.token, typeof made.media_key === 'string' ? made.media_key : undefined, {
+                host: made.host,
+                recorder: made.recorder,
+                member: made.member,
+                mayRecord: !!made.recorder,
+                acts: made.acts,
+            }),
+        );
+    }
+
+    /**
+     * A place in the group call's room, with its token, and the room to connect to it: what it offers is what the realtime
+     * server's place and the app's package both name (actsOf()), and a refusal is the server's code (`banned`, `locked` …),
+     * with when a ban ends where the server says it (`until`, ms).
+     */
+    private async placeInRoom(
+        name: string,
+        token: string,
+        mediaKey: string | undefined,
+        may: { host?: GroupProof; recorder?: GroupProof; member?: GroupProof; mayRecord: boolean; acts?: unknown },
+    ): Promise<{ room: GroupCall; place: any }> {
+        const place = await this.ask('room', { tab: this.ride.tab, token });
+        if (!place?.ok) throw refusedJoin(place);
+
+        const room = await this.openRoom({}, mediaKey, undefined, (act, user, options) => this.moderateVia(name, act, user, may.host, options), {
+            record: (action, recording) => this.recordVia(name, action, recording, may.recorder),
+            mayRecord: may.mayRecord,
+            hand: (up, user) => this.handVia(name, up, user, may.host, may.member),
+            acts: actsOf(place.acts, may.acts) as CallAct[],
+        });
+
+        return { room, place };
+    }
+
+    /**
+     * Starts connecting, in the same tick that hands the room to the caller, so whoever awaited it is listening before anything
+     * connects: a spotlight already on as it joins is said once, as the room connects.
+     */
+    private connectGroup(name: string, { room, place }: { room: GroupCall; place: any }): GroupCall {
         room.on('ended', (reason: string) => {
             if (reason === 'removed' || reason === 'closed') this.outAt.set(name, Date.now());
         });
@@ -231,24 +373,49 @@ export class Calls {
      * `streams()` rule says who is what in it, and the page joins as that host, guest or viewer. Its chat rides the page's
      * connection; its picture comes through the rooms script. Rejects with its `code`. `video: false` for a page that shows
      * only the chat or the stream's details: the picture is fetched once something wants it (`watch()`).
+     *
+     * @deprecated On an app's page, `rt.stream( name )`: a stream is no call.
      */
     async stream(name: string, options: { video?: boolean } = {}): Promise<Stream> {
-        let first: string | null = (await this.authorize({ stream: name })).token;
+        const first = (await this.authorize({ stream: name })).token;
+        return this.intoStream(name, first, async () => (await this.authorize({ stream: name })).token, options);
+    }
+
+    /**
+     * Joins the live stream in a token from the app's own server (`streamToken()` there), which decided who this user is in
+     * it. A token lasts minutes, so this takes a function that gets one, which is asked again as each runs out, and your
+     * route may then say no. Rejects with its `code`: `bad_token`, or `expired` for a token given alone that ran out.
+     */
+    async joinStream(source: string | (() => string | Promise<string>), options: { video?: boolean } = {}): Promise<Stream> {
+        const read = (token: unknown) => {
+            const made = openToken(token) as { token?: unknown; name?: unknown } | null;
+            if (!made || typeof made.token !== 'string' || typeof made.name !== 'string') throw refused('bad_token');
+            return made as { token: string; name: string };
+        };
+        const made = read(typeof source === 'function' ? await source() : source);
+        return this.intoStream(made.name, made.token, async () => {
+            if (typeof source !== 'function') throw refused('expired');
+            return read(await source()).token;
+        }, options);
+    }
+
+    private async intoStream(name: string, token: string, renew: () => Promise<string>, options: { video?: boolean }): Promise<Stream> {
+        let first: string | null = token;
         const ride = this.ride.options;
         // The engine is fetched on a page's first stream, so a page with calls alone never carries it.
         const { EasyStreamClient } = await streamsEngine(this.options.streams ?? this.options.rooms?.replace(/realtime-rooms\.min\.js(?=$|\?)/, 'realtime-streams.min.js'));
         const engine = new EasyStreamClient({
             cloud: ride.server,
-            // The grant the route just signed, then a new one each time one runs out.
+            // The grant just signed, then a new one each time one runs out.
             grant: async () => {
                 if (first) {
-                    const token = first;
+                    const given = first;
                     first = null;
-                    return token;
+                    return given;
                 }
-                return (await this.authorize({ stream: name })).token;
+                return renew();
             },
-            media: () => loadLiveKit(this.options.rooms) as unknown as Promise<Media>,
+            media: () => loadRoomClient(this.options.rooms) as unknown as Promise<Media>,
             worker: ride.worker ?? null,
             video: options.video,
         });
@@ -309,7 +476,9 @@ export class Calls {
     async answer(incoming: Incoming): Promise<Call | GroupCall> {
         if (incoming.group) return this.answerGroup(incoming, incoming.group);
 
-        const request: CallRequest = { call: incoming.call, id: incoming.id, role: 'callee', from: incoming.from, type: incoming.type };
+        // A call from a token of the app's server brought the proof that this user was rung, which is all the calls route needs.
+        const { ring } = incoming.proofs;
+        const request: CallRequest = { call: incoming.call, id: incoming.id, role: 'callee', from: incoming.from, type: incoming.type, ...(ring ? { ring } : {}) };
         const grant = await this.authorize(request);
         const call = new Call(this, { id: incoming.id, name: incoming.call, type: incoming.type, role: 'callee', peer: { user: incoming.from, info: incoming.info } }, request, grant);
         this.ringing.delete(incoming.id);
@@ -333,11 +502,12 @@ export class Calls {
      */
     async joinGroup(group: GroupOf, token: string, mediaKey: string | undefined, tracks?: Map<MediaSource, MediaStreamTrack>): Promise<GroupCall> {
         const place = await this.ask('group', { tab: this.ride.tab, token });
-        if (!place?.ok) throw refused(place?.error ?? 'server');
+        if (!place?.ok) throw refusedJoin(place);
 
         const link: GroupLink = {
             id: group.id,
-            add: (user) => this.invite(group, user),
+            ref: refOf(group),
+            add: (who) => this.addTo(group, who),
             invites: () => [...this.invites.values()].filter((invite) => invite.group === group.id),
         };
         const room = await this.openRoom({}, mediaKey, link);
@@ -362,6 +532,21 @@ export class Calls {
     async invite(group: GroupOf, user: CallUser): Promise<Invite> {
         const id = randomId(20);
         const grant = await this.authorize({ call: group.name, id, role: 'caller', to: user, type: group.type, group: group.id, pair: group.pair, member: group.member });
+        return this.ringInto(group, id, user, grant);
+    }
+
+    /**
+     * @internal Rings someone into a group call, or the call that becomes one: with a token from the app's own server
+     * (`callToken( user, to, { into: call.ref } )`), or by their user id, which a rule of the app's decides.
+     */
+    addTo(group: GroupOf, who: CallUser): Promise<Invite> {
+        const made = typeof who === 'string' ? openCallToken(who) : null;
+        if (!made) return this.invite(group, who);
+        if (made.group !== group.id) return Promise.reject(refused('forbidden'));
+        return this.ringInto(group, made.id, made.to, made);
+    }
+
+    private async ringInto(group: GroupOf, id: string, user: CallUser, grant: CallGrant & { token: string }): Promise<Invite> {
         const reply = await this.ask('invite', { tab: this.ride.tab, token: grant.token, ring: grant.ring });
         if (!reply?.ok) throw refused(reply?.error ?? 'server');
 
@@ -408,9 +593,9 @@ export class Calls {
      * @internal A room, its encryption worker started when the site gave its key: a call's rooms always, a group call's
      * when its plugin encrypts it.
      */
-    async openRoom(options: Record<string, unknown>, mediaKey: string | undefined, group?: GroupLink, moderate?: RoomExtras['moderate']): Promise<GroupCall> {
-        const lib = await loadLiveKit(this.options.rooms);
-        return openRoom(lib, options, this.ride.keyring, { key: mediaKey, worker: this.options.roomsWorker, rooms: this.options.rooms, group, moderate });
+    async openRoom(options: Record<string, unknown>, mediaKey: string | undefined, group?: GroupLink, moderate?: RoomExtras['moderate'], recording?: Pick<RoomExtras, 'record' | 'mayRecord' | 'hand' | 'acts'>): Promise<GroupCall> {
+        const lib = await loadRoomClient(this.options.rooms);
+        return openRoom(lib, options, this.ride.keyring, { key: mediaKey, worker: this.options.roomsWorker, rooms: this.options.rooms, group, moderate, ...recording });
     }
 
     /**
@@ -426,17 +611,54 @@ export class Calls {
         if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     }
 
-    /** A host's act in the group call `name`, as the site's calls route answers it: whether it changed anything. */
-    private async moderateVia(name: string, act: ModerationAct, user: CallUser): Promise<boolean> {
-        const answer = await (this.options.authorize ?? ((r: CallRequest) => this.viaRoute(r)))({ moderate: name, act, user });
+    /**
+     * A host's act in the group call `name`, as the site's calls route answers it: whether it changed anything, and for an
+     * ask its id, for the rules the rules now. A ban's `minutes`, an ask's `devices` and the `rules` go with it.
+     */
+    private async moderateVia(name: string, act: ModerationAct, user: CallUser | null, host?: GroupProof, options: ModerationOptions = {}): Promise<ModerationAnswer> {
+        const request: CallRequest = {
+            moderate: name,
+            act,
+            user,
+            ...(host ? { host } : {}),
+            ...(options.minutes !== undefined ? { minutes: options.minutes } : {}),
+            ...(options.devices ? { devices: options.devices } : {}),
+            ...(options.rules ? { rules: options.rules } : {}),
+        };
+        const answer = await (this.options.authorize ?? ((r: CallRequest) => this.viaRoute(r)))(request);
+        if (answer?.denied) throw refused(answer.denied);
+        if (typeof answer?.done !== 'boolean') throw refused('server');
+        return {
+            done: answer.done,
+            ...(typeof answer.id === 'string' ? { id: answer.id } : {}),
+            ...(answer.rules && typeof answer.rules === 'object' ? { rules: answer.rules } : {}),
+        };
+    }
+
+    /**
+     * A hand in the group call `name`, through the site's calls route: this user's own up or down, or with `user` a host
+     * lowering another's (null: everyone's), with the token's proofs that this user is in the call and hosts it.
+     */
+    private async handVia(name: string, up: boolean, user: CallUser | null | undefined, host?: GroupProof, member?: GroupProof): Promise<boolean> {
+        const request: CallRequest = { hand: name, up, ...(user !== undefined ? { user } : {}), ...(host ? { host } : {}), ...(member ? { member } : {}) };
+        const answer = await (this.options.authorize ?? ((r: CallRequest) => this.viaRoute(r)))(request);
         if (answer?.denied) throw refused(answer.denied);
         if (typeof answer?.done !== 'boolean') throw refused('server');
         return answer.done;
     }
 
+    /** Starts or stops the recording of the group call `name`, as the site's calls route answers it. */
+    private async recordVia(name: string, record: 'start' | 'stop', recording?: string, recorder?: GroupProof): Promise<GroupRecording> {
+        const request: CallRequest = { call: name, record, ...(recording === undefined ? {} : { recording }), ...(recorder ? { recorder } : {}) };
+        const answer = await (this.options.authorize ?? ((r: CallRequest) => this.viaRoute(r)))(request);
+        if (answer?.denied) throw refused(answer.denied);
+        if (typeof answer?.recording?.id !== 'string') throw refused('server');
+        return answer.recording;
+    }
+
     /** Connects a room in the background: one that fails is left, and said so. */
     private connectRoom(room: GroupCall, place: any, name: string): void {
-        void room.connect({ server: place.server, token: place.token, iceServers: place.ice_servers }).catch((error: any) => {
+        void room.connect({ server: place.server, token: place.token, iceServers: place.ice_servers, micHeld: place.mic_held === true }).catch((error: any) => {
             room.leave();
             this.listeners.fire('error', [{ code: 'room_failed', room: name, error }], false);
         });
@@ -468,12 +690,8 @@ export class Calls {
     private async viaRoute(request: CallRequest): Promise<CallGrant> {
         const route = this.options.calls ?? routeBeside(this.ride.options);
         if (!route) return { denied: 'no_auth' };
-        const res = await fetch(route.endpoint, {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json', ...route.headers },
-            body: JSON.stringify(request),
-        });
+        // On another website (rooms()' `embedded`), at the site's absolute address alone and without cookies (site.ts).
+        const res = await siteRequest(this.ride.options, route, request);
         if (res.status === 403 || res.status === 401) return { denied: ((await res.json().catch(() => null)) as any)?.denied ?? 'forbidden' };
         if (!res.ok) throw new Error('calls route ' + res.status);
         return (await res.json()) as CallGrant;
@@ -564,17 +782,58 @@ export class Calls {
         }
         void keys.ensure(missing).then(() => {
             if (this.ringing.get(m.id) !== incoming || incoming.state !== 'ringing') return;
-            incoming.info = opened();
+            incoming.opened(opened());
             this.listeners.fire('incoming', [incoming], false);
         });
     }
 }
 
+/**
+ * The realtime server's refusal of a place in a group call, by its code: `banned` (with `until`, when the ban ends, in ms,
+ * where the server says it), `locked`, `forbidden`, `expired` …
+ */
+function refusedJoin(place: any): RealtimeError {
+    const error = refused(typeof place?.error === 'string' && place.error !== '' ? place.error : 'server');
+    if (typeof place?.until === 'number') Object.assign(error, { until: place.until });
+    return error;
+}
+
+/** What a token of the app's server holds: the call's token for the realtime server, and what the page keeps to itself. */
+type MadeCall = CallGrant & { token: string; call: string; id: string; to: CallUser; type: CallType; pair: [CallUser, CallUser]; member: string; group?: string };
+
+/** A token from the app's server, read, or null for anything else. */
+function openToken(token: unknown): unknown {
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]+$/.test(token)) return null;
+    try {
+        const bytes = Uint8Array.from(atob(token.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+        const made: unknown = JSON.parse(new TextDecoder().decode(bytes));
+        return made && typeof made === 'object' ? made : null;
+    } catch {
+        return null;
+    }
+}
+
+/** What a page sends the app's route to ring someone into this call: the call, and the proof that this user is in it. */
+function refOf(group: GroupOf): string {
+    const text = String.fromCharCode(...new TextEncoder().encode(JSON.stringify({ id: group.id, name: group.name, type: group.type, pair: group.pair, member: group.member })));
+    return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** A token from the app's `callToken()`, read, or null for anything else. */
+function openCallToken(token: unknown): MadeCall | null {
+    const made = openToken(token) as Partial<MadeCall> | null;
+    if (typeof made?.token !== 'string' || typeof made.call !== 'string' || typeof made.id !== 'string' || typeof made.member !== 'string') return null;
+    const to = callUserOf(made.to);
+    const pair = Array.isArray(made.pair) && made.pair.length === 2 ? made.pair.map(callUserOf) : [];
+    if (to === null || pair.length !== 2 || pair.includes(null)) return null;
+    return { ...made, token: made.token, call: made.call, id: made.id, member: made.member, to, type: made.type === 'audio' ? 'audio' : 'video', pair: pair as [CallUser, CallUser] };
+}
+
 /** The calls route beside the rooms' auth route: `…/realtime/auth` → `…/realtime/calls`. */
-function routeBeside(options: RoomsOptions): { endpoint: string; headers?: Record<string, string> } | null {
+function routeBeside(options: RoomsOptions): SiteRoute | null {
     const auth = options.auth;
     if (!auth?.endpoint || !/\/auth\/?$/.test(auth.endpoint)) return null;
-    return { endpoint: auth.endpoint.replace(/\/auth\/?$/, '/calls'), headers: auth.headers };
+    return { endpoint: auth.endpoint.replace(/\/auth\/?$/, '/calls'), headers: auth.headers, nonce: auth.nonce };
 }
 
 /**
@@ -601,12 +860,27 @@ export class Incoming {
         this.id = m.id;
         this.call = String(m.call ?? '');
         this.from = callUserOf(m.from) ?? 0;
-        this.info = m.info ?? null;
+        this.info = null;
         this.type = m.type === 'audio' ? 'audio' : 'video';
         this.group = typeof m.group === 'string' && m.group !== '' ? m.group : null;
         const two = Array.isArray(m.pair) && m.pair.length === 2 ? m.pair.map(callUserOf) : [];
         const pair = two.length === 2 && two.every((u: CallUser | null) => u !== null) ? (two as [CallUser, CallUser]) : undefined;
         this.proofs = { pair, ring: typeof m.ring === 'string' ? m.ring : undefined };
+        this.opened(m.info ?? null);
+    }
+
+    /**
+     * @internal The caller's info, once it opens. A call from a token of the app's server carries the proof that this
+     * user was rung inside it, which is for the calls route alone and not part of what the app said about the caller.
+     */
+    opened(info: unknown): void {
+        if (info && typeof info === 'object' && typeof (info as { _ring?: unknown })._ring === 'string') {
+            const { _ring, ...rest } = info as { _ring: string } & Record<string, unknown>;
+            this.proofs.ring = _ring;
+            this.info = Object.keys(rest).length > 0 ? rest : null;
+            return;
+        }
+        this.info = info;
     }
 
     on(event: 'over', fn: Listener): this {
@@ -673,13 +947,24 @@ interface CallIdentity {
     peer: { user: CallUser; info: unknown };
 }
 
-type CallEvent = 'state' | 'path' | 'remote' | 'waiting' | 'reacquire' | 'autoplay_blocked' | 'group' | 'ended';
+/** What a call's events give their listeners. */
+export interface CallEvents {
+    state: [state: CallState];
+    path: [path: CallPath];
+    remote: [remote: RemoteMedia];
+    waiting: [wait: { until: number; reason: string }];
+    reacquire: [source: MediaSource];
+    autoplay_blocked: [];
+    group: [group: GroupCall];
+    ended: [reason: string];
+}
 
 /**
  * A call between two people. Events: `state` (CallState), `path` (CallPath), `remote` (RemoteMedia), `waiting`
  * ({ until, reason }: the mesh is finding the room a place), `reacquire` (the source the other side stopped hearing:
- * open the device again), `autoplay_blocked` (a click must start the sound), `group` (GroupCall: someone was added, and
- * the call goes on as a group call there, with what this page sends), and `ended` (the reason; `group` after `group`).
+ * open the device again), `autoplay_blocked` (a click must start the sound: `startAudio()`), `group` (GroupCall: someone
+ * was added, and the call goes on as a group call there, with what this page sends), and `ended` (the reason; `group`
+ * after `group`).
  */
 export class Call {
     readonly id: string;
@@ -698,6 +983,8 @@ export class Call {
     private readonly transport: SdkCallTransport;
     private readonly session: P2PCallSession;
     private readonly local = new Map<MediaSource, MediaStreamTrack>();
+    // What setCamera(), setMicrophone() and setScreenShare() opened, handed to the group call this call may become.
+    private readonly opened = new LocalDevices((source, track) => this.setTrack(source, track), () => null);
     /** The key the call's rooms encrypt their media with, from the site; none from an older site's package. */
     private mediaKey: string | undefined;
     /** The call's two people and this user's proof of being in it, from the site: what ringing someone in needs. */
@@ -709,6 +996,7 @@ export class Call {
     private roomWait: ReturnType<typeof setTimeout> | null = null;
     private renewal: ReturnType<typeof setTimeout> | null = null;
     private connectedOnce = false;
+    private handedOver = false;
 
     constructor(private readonly owner: Calls, who: CallIdentity, private readonly request: CallRequest, grant: CallGrant & { token: string }) {
         this.id = who.id;
@@ -743,24 +1031,32 @@ export class Call {
         this.session.on('reacquire', (source) => this.listeners.fire('reacquire', [source], false));
     }
 
-    on(event: CallEvent, fn: Listener): this {
+    on<K extends keyof CallEvents>(event: K, fn: (...args: CallEvents[K]) => void): this;
+    on(event: keyof CallEvents, fn: Listener): this {
         this.listeners.on(event, fn);
         return this;
     }
 
-    off(event: CallEvent, fn?: Listener): this {
+    off<K extends keyof CallEvents>(event: K, fn?: (...args: CallEvents[K]) => void): this;
+    off(event: keyof CallEvents, fn?: Listener): this {
         this.listeners.off(event, fn);
         return this;
     }
 
     /**
-     * Rings `user` into the call, which becomes a group call: both sides get `room` and go on there, and `user` arrives
-     * in it once they answer. The site decides as for any call, with this page's user calling `user` about the call's
-     * name. Rejects with its `code`: `not_connected` before the call is up, or the site's or the server's refusal.
+     * Rings someone into the call, which becomes a group call: both sides get `room` and go on there, and they arrive in it
+     * once they answer. Takes a token from the app's own server, `callToken( user, to, { into: call.ref } )`, which decided
+     * they may be added, or a user id, which a rule of the app's decides. Rejects with its `code`: `not_connected` before the
+     * call is up, or the site's or the server's refusal.
      */
-    add(user: CallUser): Promise<Invite> {
+    add(who: CallUser): Promise<Invite> {
         if (this.state !== 'connected' && this.state !== 'reconnecting') return Promise.reject(refused('not_connected'));
-        return this.owner.invite(this.group(), user);
+        return this.owner.addTo(this.group(), who);
+    }
+
+    /** What the page sends your route to ring someone into this call: `realtime.callToken( user, to, { into: ref } )`. */
+    get ref(): string {
+        return refOf(this.group());
     }
 
     /** The group call this call is, or becomes. */
@@ -768,8 +1064,52 @@ export class Call {
         return { id: this.id, name: this.name, type: this.type, ...this.proofs };
     }
 
-    /** What this page sends from a source: a live track, or null to stop sending it. */
+    /**
+     * The browser's camera, opened and sent, or stopped with false: the device named, the one last named, or the browser's
+     * own choice, and named while on, it moves there. Closed as the call ends. Rejects with its `code`: `device_denied`,
+     * `device_missing`, `device_busy` or `no_devices`.
+     */
+    setCamera(on: boolean, options?: DeviceOptions): Promise<void> {
+        return this.opened.setCamera(on, options);
+    }
+
+    /** The browser's microphone, as `setCamera()` has its camera. */
+    setMicrophone(on: boolean, options?: DeviceOptions): Promise<void> {
+        return this.opened.setMicrophone(on, options);
+    }
+
+    /** Shares a screen, its sound with it where the browser gives it, or stops: whether one is shared now. */
+    setScreenShare(on: boolean): Promise<boolean> {
+        return this.opened.setScreenShare(on);
+    }
+
+    /** The cameras, microphones and speakers this browser has. Their names are empty until the browser gave the site one. */
+    devices(): Promise<DeviceLists> {
+        return listDevices();
+    }
+
+    /** What this page sends now, for a picture of its own: `video.srcObject = new MediaStream( [ call.camera ] )`. */
+    get camera(): MediaStreamTrack | null {
+        return this.local.get('camera') ?? null;
+    }
+
+    get microphone(): MediaStreamTrack | null {
+        return this.local.get('microphone') ?? null;
+    }
+
+    get screen(): MediaStreamTrack | null {
+        return this.local.get('screen_share') ?? null;
+    }
+
+    /** The other side's sound, where the browser held it back: call it from a click, such as a Turn On Sound button. */
+    async startAudio(): Promise<void> {
+        await this.session.resumePlayback();
+        await this.room?.startAudio();
+    }
+
+    /** What this page sends from a source: a live track of your own, or null to stop sending it. */
     setTrack(source: MediaSource, track: MediaStreamTrack | null): void {
+        this.opened.replaced(source, track);
         if (track) this.local.set(source, track);
         else this.local.delete(source);
         this.session.setLocalTrack(source, track);
@@ -848,6 +1188,10 @@ export class Call {
                 this.clearRoomWait();
                 this.fromPerson(person);
             });
+            // Gone, or away and maybe coming back: the minute's wait starts as soon as they leave.
+            room.on('person_away', (person: Person) => {
+                if (person.user === this.peer.user) this.waitInRoom();
+            });
             room.on('person_left', (person: Person) => {
                 if (person.user === this.peer.user) this.waitInRoom();
             });
@@ -885,6 +1229,9 @@ export class Call {
                     return;
                 }
                 this.setPath('room');
+                // The devices it opened go on in the group call, which closes them as it ends.
+                room.takeDevices(this.opened);
+                this.handedOver = true;
                 this.listeners.fire('group', [room], false);
                 this.finish('group');
             } catch (error: any) {
@@ -950,6 +1297,7 @@ export class Call {
         if (this.reportTimer) clearInterval(this.reportTimer);
         this.reporter?.close();
         this.room?.leave();
+        if (!this.handedOver) this.opened.stop();
         this.owner.forget(this);
         this.listeners.fire('state', ['ended'], false);
         this.listeners.fire('ended', [reason], false);

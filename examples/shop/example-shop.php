@@ -521,6 +521,14 @@ add_action( 'template_redirect', function () {
 	// WordPress found no post here, so it had marked the request not found.
 	status_header( 200 );
 	nocache_headers();
+	// No search engine keeps a window (noindex): each new shop has new tokens, so it would find new addresses without end.
+	if ( 1 === preg_match( '#^/as/#', $path ) ) {
+		header( 'X-Robots-Tag: noindex, nofollow' );
+	} elseif ( 'example_shop_page' === $page && example_shop_demo() && null === example_shop_person( get_current_user_id() ) ) {
+		// A new visitor of a demo opening the start page gets their shop there and then, with no redirect to the sign-in
+		// and back, which a search engine, keeping no cookie, would follow without end.
+		example_shop_demo_start();
+	}
 	call_user_func( $page );
 	exit;
 }, 1 );
@@ -533,8 +541,7 @@ function example_shop_sign_out() {
 /** The sign-in: the people of shop 0 to pick from, or on a demo, a shop of their own for a new visitor, and they are its Ann. */
 function example_shop_sign_in() {
 	if ( example_shop_demo() ) {
-		$s = example_shop_demo_open();
-		wp_set_auth_cookie( $s * 100 + 34, false, is_ssl() );
+		example_shop_demo_start();
 		wp_safe_redirect( home_url( '/' ), 303 );
 		return;
 	}

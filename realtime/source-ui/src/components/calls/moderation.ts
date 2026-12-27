@@ -15,6 +15,17 @@ export function moderates( moderation: CallContextInterface['moderation'], act: 
     return ! moderation || moderation.includes( act );
 }
 
+/**
+ * Whether the dock offers this page's user a raised hand. Someone who can't send, and isn't a moderator, asks to speak
+ * with it: in broadcast mode always, otherwise where the call takes raised hands. With `handsForAll`, everyone may raise
+ * one, a moderator too, as a meeting's host can, where the call takes them.
+ */
+export function offersHand( call: Pick<CallContextInterface, 'canPublish' | 'adminMode' | 'callMode' | 'moderation' | 'handsForAll'> ): boolean {
+    const takesHands = moderates( call.moderation, 'raise_hand' );
+    if ( ! call.canPublish && ! call.adminMode && ( call.callMode === 'broadcast' || takesHands ) ) return true;
+    return !! call.handsForAll && takesHands;
+}
+
 export function useModerationActs( moderate: CallContextInterface['moderate'], type: 'audio' | 'video' ) {
     const act = async ( name: string, identity: string ) => {
         try{

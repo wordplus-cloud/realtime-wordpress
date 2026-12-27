@@ -22,3 +22,9 @@ export function offeredReactions( appearance : Appearance ) : Reaction[] {
     }
     return offered.slice( 0, REACTIONS_MAX );
 }
+
+// Whether a reaction that arrived rises over the picture: one the site offers, or any emoji where it lets viewers send
+// any (Appearance.anyEmoji). The cloud passes on one emoji alone, whatever was sent.
+export function rises( appearance : Appearance, kind : string ) : boolean {
+    return appearance.anyEmoji === true ? kind !== '' : offeredReactions( appearance ).includes( reactionIcon( kind ) );
+}

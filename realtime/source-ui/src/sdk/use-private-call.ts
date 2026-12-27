@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { CallOptionsContext } from "./call-options.ts";
 import type { CallAction, CallContextInterface, CallParticipant } from "../components/calls/context.ts";
 import { callInfoDefaults } from "../components/calls/context.ts";
 import { _x } from "../inc/globals.ts";
@@ -6,7 +7,7 @@ import { setUiUsers } from "../host.ts";
 import { useLocalMedia } from "./local-media.ts";
 import { useFullScreen } from "./fullscreen.ts";
 import { remoteTrack } from "./tracks.ts";
-import type { SdkCall, SdkRemoteMedia } from "./types.ts";
+import type { SdkCall, SdkMediaSource, SdkRemoteMedia } from "./types.ts";
 
 /** What the private call screen shows of someone, as Better Messages' participants are. */
 export function blankParticipant( identity: string, name = '', avatar = '' ): CallParticipant {
@@ -17,6 +18,8 @@ export function blankParticipant( identity: string, name = '', avatar = '' ): Ca
     };
 }
 
+const nothing = async () => undefined;
+
 const noModeration = () => Promise.reject( Object.assign( new Error( 'not_moderated' ), { code: 'not_moderated' } ) );
 
 /**
@@ -24,15 +27,32 @@ const noModeration = () => Promise.reject( Object.assign( new Error( 'not_modera
  * screen reads it: ringing out, connecting, then connected with the other side's pictures and sound, this page's
  * camera, microphone and screen, and its end. `close` is called once it is over, with what to say about it, if
  * anything.
+ *
+ * `allowed`, what the app's settings let the call have (Live Support's Video off and Screen sharing off): with `camera`
+ * false it is a voice call whatever was asked, its camera never opened nor sent, and the other side's camera never
+ * shown, should their page send one; with `screen` false the same for a shared screen and its sound. The screen draws
+ * no control for either (the context's `cameraAllowed` and `screenShareAllowed`). Both allowed unless said.
  */
 export function usePrivateCall(
     call: SdkCall,
     peer: { name: string; avatar?: string },
     close: ( notice: string | null ) => void,
     adding: Pick<CallContextInterface, 'people' | 'addPerson'> = {},
+    allowed: { camera?: boolean; screen?: boolean } = {},
 ): CallContextInterface {
     const wrapper = useRef<HTMLDivElement | null>( null );
-    const media = useLocalMedia( ( source, track ) => call.setTrack( source, track ) );
+    const options = useContext( CallOptionsContext );
+    const camera = allowed.camera !== false;
+    const screen = allowed.screen !== false;
+    const refused = ( source: SdkMediaSource ) => source === 'camera' ? ! camera : source === 'screen_share' || source === 'screen_share_audio' ? ! screen : false;
+    // Nothing refused leaves this page, whatever opened it: the track is stopped, never handed to the call.
+    const media = useLocalMedia( ( source, track ) => {
+        if ( track && refused( source ) ) {
+            track.stop();
+            return;
+        }
+        return call.setTrack( source, track );
+    } );
     const full = useFullScreen( wrapper );
     const peerKey = 'user_' + call.peer.user;
 
@@ -78,7 +98,7 @@ export function usePrivateCall(
 
         // What a call starts with: the microphone, and the camera on a video call, asked for together so the browser
         // asks once.
-        void ( call.type === 'video' ? media.enableMicAndCamera() : media.enableMic() );
+        void ( call.type === 'video' && camera ? media.enableMicAndCamera() : media.enableMic() );
 
         const tick = window.setInterval( () => {
             callDurationRef.current = connectedAt.current === null ? 0 : Date.now() - connectedAt.current;
@@ -95,15 +115,16 @@ export function usePrivateCall(
 
     const participants = useMemo( () => {
         const other = blankParticipant( peerKey, peer.name, peer.avatar ?? '' );
-        other.video = remoteTrack( remote.camera );
+        // What the call refuses is not shown, should the other side's page send it all the same.
+        other.video = camera ? remoteTrack( remote.camera ) : null;
         other.audio = remoteTrack( remote.microphone );
-        other.screen = remoteTrack( remote.screen );
-        other.screenAudio = remoteTrack( remote.screenAudio );
+        other.screen = screen ? remoteTrack( remote.screen ) : null;
+        other.screenAudio = screen ? remoteTrack( remote.screenAudio ) : null;
         other.micMuted = ! remote.media.microphone;
         other.quality = remote.quality;
 
         return new Map<string, CallParticipant>( [ [ 'me', blankParticipant( 'me' ) ], [ peerKey, other ] ] );
-    }, [ remote, peerKey, peer.name, peer.avatar ] );
+    }, [ remote, peerKey, peer.name, peer.avatar, camera, screen ] );
 
     const participantsRef = useRef( participants );
     participantsRef.current = participants;
@@ -117,7 +138,7 @@ export function usePrivateCall(
     return {
         wrapper,
         thread: { thread_id: 0, participants: [ call.peer.user ] },
-        callInfo: { ...callInfoDefaults, type: call.type, user_ids: [ call.peer.user ] },
+        callInfo: { ...callInfoDefaults, type: camera ? call.type : 'audio', user_ids: [ call.peer.user ] },
         adminMode: false,
         canPublish: true,
         statusMessage,
@@ -147,13 +168,16 @@ export function usePrivateCall(
         myScreenVideoTrack: media.screen,
         myScreenVideoTrackRef: media.screenRef,
         switchingCamera: media.switchingCamera,
-        switchCamera: media.switchCamera,
-        enableCamera: media.enableCamera,
+        // What is refused turns on nothing (allowed-media.ts does the same for any app's call on the screen).
+        switchCamera: camera ? media.switchCamera : nothing,
+        enableCamera: camera ? media.enableCamera : nothing,
         disableCamera: media.disableCamera,
         enableMic: media.enableMic,
         disableMic: media.disableMic,
-        enableShareScreen: media.enableShareScreen,
+        enableShareScreen: screen ? media.enableShareScreen : nothing,
         disableShareScreen: media.disableShareScreen,
+        cameraAllowed: camera,
+        screenShareAllowed: screen,
         roomLocked: false,
         setRoomLocked: () => {},
         roomMuted: false,
@@ -170,6 +194,9 @@ export function usePrivateCall(
         moderate: noModeration,
         ...adding,
         iconsReverted: false,
+        mutedHint: options.mutedHint,
+        // local-media.ts sends the camera and the microphone with the effects chosen.
+        effects: true,
     } as CallContextInterface;
 }
 

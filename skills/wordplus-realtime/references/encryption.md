@@ -17,7 +17,9 @@ What your plugin sends through WordPlus Cloud is sealed on the way: the realtime
 
 **Public rooms are not sealed,** nor a room whose rule says `'seal' => false`. Anyone may join a public room, so nothing secret belongs there anyway.
 
-**The media of a call** is encrypted end to end on every path. Between two browsers WebRTC does it. In a room on the media servers, each browser encrypts every frame before it leaves, with a key derived from the site master key that only the calls route gives out, with the call token ([calls](calls.md#what-wordplus-cloud-sees), [group calls](group-calls.md#encrypted-end-to-end)).
+**Live streams are not encrypted end to end.** A stream is for everyone watching it, so its picture and its chat are encrypted on the way only, and the media servers of WordPlus Cloud see them ([live streams](streams.md#what-wordplus-cloud-sees)).
+
+**The media of a call** between two people is encrypted end to end on every path. Directly and through our relays, WebRTC does it. On our media servers, each browser encrypts every frame before it leaves, with a key derived from the site master key that only the calls route gives out, with the call token ([calls](calls.md#what-wordplus-cloud-sees), [group calls](group-calls.md#encrypted-end-to-end)).
 
 The realtime servers see user ids, which key a value needs, and the sealed values. They never hold a key.
 
